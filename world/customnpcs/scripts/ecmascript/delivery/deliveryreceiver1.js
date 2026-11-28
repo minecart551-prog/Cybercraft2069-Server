@@ -386,27 +386,65 @@ if (handItem && !handItem.isEmpty() && handItem.getName() === "coins:stone_coin"
         player.giveItem(stoneCoin);
     }
 
-    // Remove the package from the player's EXACT mainhand slot.
-    // Using player.removeItem(handItem, 1) can match by item type/id and
-    // accidentally remove an unassigned sugar stack that sits in an earlier
-    // inventory slot, so instead locate the slot whose stack is the very same
-    // object reference as the held item and decrement/remove only that one.
+    // Remove the package from the player's inventory WITHOUT using
+    // player.removeItem(handItem, 1), which matches by item type/id and can
+    // accidentally consume an unassigned sugar stack in an earlier slot.
+    //
+    // Note: getMainhandItem() usually returns a wrapper that is NOT the same
+    // object reference as inv.getSlot(i), so reference equality (===) is NOT
+    // reliable here. Instead, match by value: same item name + same display
+    // name + same Delivery lore. The held (assigned) sugar has a distinct
+    // display name (receiver + coords) and Delivery lore, while an unassigned
+    // sugar stack has the default name/lore, so this isolates the right stack.
     var inv = player.getInventory();
+    var handName = handItem.getName();
+    var handDisplay = handItem.getDisplayName();
+    var handHasDelivery = false;
+    try {
+        var hl = handItem.getLore();
+        if (hl && hl.length > 0) {
+            for (var li = 0; li < hl.length; li++) {
+                if (hl[li].indexOf("Delivery") !== -1) { handHasDelivery = true; break; }
+            }
+        }
+    } catch(e) {}
+
+    function slotMatches(slotItem) {
+        if (!slotItem || slotItem.isEmpty()) return false;
+        if (slotItem.getName() !== handName) return false;
+        if (slotItem.getDisplayName() !== handDisplay) return false;
+        // Match Delivery-lore presence
+        var slotHasDelivery = false;
+        try {
+            var sl = slotItem.getLore();
+            if (sl && sl.length > 0) {
+                for (var li = 0; li < sl.length; li++) {
+                    if (sl[li].indexOf("Delivery") !== -1) { slotHasDelivery = true; break; }
+                }
+            }
+        } catch(e) {}
+        if (slotHasDelivery !== handHasDelivery) return false;
+        return true;
+    }
+
     var removed = false;
     for (var s = 0; s < inv.getSize(); s++) {
-        if (inv.getSlot(s) === handItem) {
-            if (handItem.getStackSize() <= 1) {
+        var slotStack = inv.getSlot(s);
+        if (slotMatches(slotStack)) {
+            if (slotStack.getStackSize() <= 1) {
                 inv.setSlot(s, null);
             } else {
-                handItem.setStackSize(handItem.getStackSize() - 1);
+                slotStack.setStackSize(slotStack.getStackSize() - 1);
+                // Write back to be safe in case getSlot() returned a copy
+                inv.setSlot(s, slotStack);
             }
             removed = true;
             break;
         }
     }
     if (!removed) {
-        // Fallback (should not normally happen): remove by item reference
-        player.removeItem(handItem, 1);
+        // Last-resort fallback: try removing by item reference
+        try { player.removeItem(handItem, 1); } catch(e) {}
     }
 
     // Reset player's canGetPackage flag so they can get another package
