@@ -386,8 +386,28 @@ if (handItem && !handItem.isEmpty() && handItem.getName() === "coins:stone_coin"
         player.giveItem(stoneCoin);
     }
 
-    // Remove the package from player's hand
-    player.removeItem(handItem, 1);
+    // Remove the package from the player's EXACT mainhand slot.
+    // Using player.removeItem(handItem, 1) can match by item type/id and
+    // accidentally remove an unassigned sugar stack that sits in an earlier
+    // inventory slot, so instead locate the slot whose stack is the very same
+    // object reference as the held item and decrement/remove only that one.
+    var inv = player.getInventory();
+    var removed = false;
+    for (var s = 0; s < inv.getSize(); s++) {
+        if (inv.getSlot(s) === handItem) {
+            if (handItem.getStackSize() <= 1) {
+                inv.setSlot(s, null);
+            } else {
+                handItem.setStackSize(handItem.getStackSize() - 1);
+            }
+            removed = true;
+            break;
+        }
+    }
+    if (!removed) {
+        // Fallback (should not normally happen): remove by item reference
+        player.removeItem(handItem, 1);
+    }
 
     // Reset player's canGetPackage flag so they can get another package
     var pdata = player.getStoreddata();
