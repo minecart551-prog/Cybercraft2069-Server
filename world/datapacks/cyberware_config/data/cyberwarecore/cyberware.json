@@ -319,8 +319,8 @@
       "type": "armor",
       "loadCost": 100,
       "powers": ["resistance"],
-      "duration": 1200,
-      "cooldown": 36000,
+      "duration": 6000,
+      "cooldown": 600,
       "maxDurability": 600,
       "durabilityCost": 30,
       "powerAmplifiers": {
