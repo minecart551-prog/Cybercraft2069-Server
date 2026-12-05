@@ -122,6 +122,7 @@
     "list_name": "Places",
     "n": 13,
     "waypoints": [
+      {"name": "Speakeasy Bar", "initials": "", "pos": [2621, 45, 848], "color": "#000000", "yaw": 0, "global": false, "keywords": [], "icon": "alcocraftplus:sun_pale_ale"},
       {"name": "Elvice Apartments", "initials": "", "pos": [2599, 67, 1017], "color": "#000000", "yaw": 0, "global": false, "keywords": [], "icon": "minecraft:white_bed"},
       {"name": "Nether Portal", "initials": "", "pos": [2621, 45, 848], "color": "#000000", "yaw": 0, "global": false, "keywords": [], "icon": "minecraft:obsidian"},
       {"name": "Forest", "initials": "", "pos": [3513, 200, 1068], "color": "#000000", "yaw": 0, "global": false, "keywords": [], "icon": "minecraft:oak_sapling"},
