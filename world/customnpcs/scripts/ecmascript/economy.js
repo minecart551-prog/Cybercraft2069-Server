@@ -128,9 +128,9 @@ var CREEPERDOC_PRICES = {
 var FURNITURESTORE_PRICES = {
     "armourers_workshop:mannequin": 100,
     "burmaldaholic:casino_card": 1,
-    "burmaldaholic:cashier": 5000,
-    "burmaldaholic:nether_cashier": 5000,
-    "burmaldaholic:casino_charter": 5000,
+    "burmaldaholic:cashier": 100,
+    "burmaldaholic:nether_cashier": 100,
+    "burmaldaholic:casino_charter": 100,
     "burmaldaholic:baccarat_table": 5000,
     "burmaldaholic:baccarat_table_high_roller": 5000,
     "burmaldaholic:baccarat_table_player_banked": 5000,
