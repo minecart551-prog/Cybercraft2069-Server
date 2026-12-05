@@ -4,7 +4,7 @@
 // Persistent state — survives GUI close/reopen
 var savedPage = 0;
 var savedViewportRow = 0;
-var CONFIG_MAX_PAGES = 8;
+var CONFIG_MAX_PAGES = 9;
 var SELL_LOSS_PERCENTAGE = 0.3;
 var CONFIG_TAB_ICONS = [
     { id: "webstreamer:big_tv", nbt: {} },
@@ -15,7 +15,7 @@ var CONFIG_TAB_ICONS = [
     { id: "yuushya:sink", nbt: {} },
     { id: "yuushya:globe", nbt: {} },
     { id: "yuushya:sign_0", nbt: {} },
-    { id: "decocraft:usa", nbt: {} },
+    { id: "burmaldaholic:blackjack_table", nbt: {} },
 ];
 
 var CONFIG_TAB_NAMES = [
@@ -27,6 +27,7 @@ var CONFIG_TAB_NAMES = [
     "Bathroom",
     "Decor & Misc",
     "Signs & Flags",
+    "Casino",
 ];
 
 var CONFIG_TAB_ROWS = [
@@ -38,6 +39,7 @@ var CONFIG_TAB_ROWS = [
     6,
     49,
     13,
+    3,
 ];
 // ============================================================
 //  VARIANT FORMAT
@@ -5903,6 +5905,34 @@ var CONFIG_SHOP_ITEMS = [
     ]
 },
 ],
+    // Tab 8 - Casino
+    [
+    { id: "burmaldaholic:casino_card", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:casino_card"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:cashier", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:cashier"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:nether_cashier", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:nether_cashier"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:casino_charter", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:casino_charter"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:baccarat_table", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:baccarat_table"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:baccarat_table_high_roller", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:baccarat_table_high_roller"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:baccarat_table_player_banked", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:baccarat_table_player_banked"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:blackjack_table", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:blackjack_table"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:blackjack_table_high_roller", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:blackjack_table_high_roller"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:roulette_table", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:roulette_table"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:roulette_table_high_roller", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:roulette_table_high_roller"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:craps_table", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:craps_table"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:poker_table", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:poker_table"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:uth_table", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:uth_table"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:uth_table_high_roller", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:uth_table_high_roller"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:uth_table_player_banked", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:uth_table_player_banked"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:slot_machine_copper", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:slot_machine_copper"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:slot_machine_gold", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:slot_machine_gold"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:slot_machine_netherite", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:slot_machine_netherite"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:wheel_of_fortune", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:wheel_of_fortune"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:plinko_machine", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:plinko_machine"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:lucky_coin", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:lucky_coin"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:dice", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:dice"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:scratch_card", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:scratch_card"], nbt: {}, lore: [] },
+    { id: "burmaldaholic:scratch_card_gold", count: 1, price: FURNITURESTORE_PRICES["burmaldaholic:scratch_card_gold"], nbt: {}, lore: [] },
+    ],
 
 ];
 
