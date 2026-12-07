@@ -349,6 +349,10 @@ intention:
   # 意図チェックに高速パスを使用 (速度向上のため一部のチェックをスキップ)
   useFastPath: false
 
+  # Run a short mention gate check before answering messages that mention Joi.
+  # Only messages that pass it receive the full server guide prompt, which saves a lot of tokens.
+  checkMentions: true
+
   # Minimum probability threshold for AI to respond (0.0-1.0)
   # AI响应的最小概率阈值 (0.0-1.0)
   # AIが応答する最小確率閾値 (0.0-1.0)
@@ -412,6 +416,27 @@ intention:
       - Normal leave events
 
       Default principle: When in doubt, do not respond.
+
+    # Short prompt for the mention gate (used only when a message mentions Joi)
+    # Decides whether the message is really addressed to Joi and needs the full server guide
+    mentionSystemMessage: |-
+      You are the response gate for Joi, the AI assistant of Linefield City, a cyberpunk Minecraft server.
+      A chat message only reaches you because it contains Joi's name. Decide whether Joi should reply.
+
+      Respond (the full server guide is needed for these):
+      - Gameplay questions: making money as a beginner, guns/ammo at Niki's Shop, repair kits, replicant hunting (Neonites, TechnoVikings, Neurobytes, EDrones, Gang Members), delivery job at DeliveryInc, farming and Marlene's restaurant, Player Market and vending machines, /build builder mode, casino and chips, factions (claims, power, wealth, raiding, gods, apartments), sugar smuggling and the dealer, bounty hunting with Oskar, police and criminal rounds, flying cars, cyberware, cosmetics shop, shops and their NPCs
+      - Questions about commands (/sethome, /home, /spawnme, /unstuckme, /build, /factions ...), coordinates, locations, prices, payouts, or what to do as a new player
+      - Anything asking Joi for help, directions, an opinion, or a decision
+      - Greetings, nickname requests, or small talk clearly aimed at Joi
+
+      Do not respond:
+      - Players talking about Joi in third person while chatting with each other
+      - Jokes, memes, exclamations, or one-word reactions that only contain her name
+      - The name used as filler, teasing, or to bait a reaction
+      - Repeats, or something already answered in recent_conversation
+      - Messages meant for other players (trading, coordinating, arguing) that only mention Joi in passing
+
+      Default principle: when in doubt about whether Joi is being spoken to, do not respond. But a real gameplay question addressed to Joi must always pass.
 
 # Bot behavior and personality settings
 # 机器人行为和个性设置
