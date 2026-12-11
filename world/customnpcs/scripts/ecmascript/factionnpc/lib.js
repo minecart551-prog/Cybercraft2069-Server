@@ -1,0 +1,933 @@
+/*
+ * lib.js — shared helpers for the Red Alert-style faction NPC system.
+ *
+ * Attached to THREE containers (one file, no duplication):
+ *   1. the ForgeScript container, BEFORE factionnpc/raidcore.js
+ *   2. the Guard  template container, BEFORE factionnpc/defender.js
+ *   3. the Raider template container, BEFORE factionnpc/soldier.js
+ *
+ * A ScriptContainer concatenates all attached files into ONE eval, so these
+ * functions are in scope for whichever script shares the container.
+ * ES5 only (Nashorn). Pure declarations — nothing runs at load time.
+ */
+
+var LIB = {};
+
+// =====================================================================
+// Config defaults — worlddata "faction_npc" key "state" (JSON) may
+// override any of these via its "cfg" object.
+// =====================================================================
+LIB.DEFAULT_CONFIG = {
+	guardSpawnDistance: 32,          // blocks from raid point (spawn search radius)
+	minChunksForFullRadius: 3,       // claim chunks needed near raid to keep full radius
+	maxGuards: 8,                    // per faction, alive at once
+	maxRaiders: 8,                   // per faction, alive at once
+	guardsPerAlarm: 4,               // guards spawned per alarm event
+	raidersPerDeploy: 4,             // raiders spawned per deploy click
+	guardDeployCooldownSeconds: 30,  // per-faction cooldown after an alarm deploy
+	raidWealthPerBlock: 10.0,        // default wealth transfer per NPC block break
+	guardAggroRange: 24,
+	raiderAggroRange: 16,
+	guardLeashRange: 40,
+	soldierFollowRange: 24,
+	raidTimeoutSeconds: 600,         // raider squad lifetime
+	raidQuietMinutes: 1,             // no-raid window required before guard stand-down
+	guardHardCapMinutes: 5,          // absolute guard lifetime cap (safety net)
+	guardStandDownRange: 40,         // enemy scan radius for stand-down
+	guardHealth: 100,
+	raiderHealth: 100,
+	armoryMaxVolume: 4096,           // blocks^3 cap for a registered room box
+	raidStealSeconds: 2,             // seconds between simulated wealth steals while raiding
+	mineSeconds: 2,                  // legacy alias for raidStealSeconds
+	guardCloneTab: 1,                // clone tab of the Guard  template
+	guardCloneName: "Guard",
+	raiderCloneTab: 1,               // clone tab of the Raider template
+	raiderCloneName: "Raider"
+};
+
+LIB.WORLD_KEY = "faction_npc";
+LIB.PC_KEY = "fnpc";               // per-NPC state key inside npc.getStoreddata()
+
+// =====================================================================
+// Lazy Java interop (cached per engine)
+// =====================================================================
+LIB._j = {};
+LIB.java = function (name) {
+	if (!LIB._j.hasOwnProperty(name)) {
+		LIB._j[name] = Java.type(name);
+	}
+	return LIB._j[name];
+};
+LIB.tryJava = function (name) {
+	try { return LIB.java(name); } catch (e) { return null; }
+};
+LIB.api = function () {
+	return LIB.java("noppes.npcs.api.NpcAPI").Instance();
+};
+
+// =====================================================================
+// worlddata persistence — one JSON blob + one numeric poll cursor.
+// Always read fresh / write whole: all access is on the server thread.
+// =====================================================================
+LIB.state = function (world) {
+	try {
+		var raw = world.getWorlddata(LIB.WORLD_KEY).get("state");
+		var st = raw ? JSON.parse(String(raw)) : null;
+		if (typeof st !== "object" || st === null) st = {};
+		if (typeof st.cfg !== "object" || st.cfg === null) st.cfg = {};
+		if (typeof st.armories !== "object" || st.armories === null) st.armories = {};
+		if (typeof st.loadouts !== "object" || st.loadouts === null) st.loadouts = {};
+		if (typeof st.cooldown !== "object" || st.cooldown === null) st.cooldown = {};
+		return st;
+	} catch (e) {
+		return { cfg: {}, armories: {}, loadouts: {}, cooldown: {} };
+	}
+};
+
+LIB.saveState = function (world, st) {
+	world.getWorlddata(LIB.WORLD_KEY).put("state", JSON.stringify(st));
+};
+
+LIB.config = function (world) {
+	var out = {}, k;
+	for (k in LIB.DEFAULT_CONFIG) {
+		if (LIB.DEFAULT_CONFIG.hasOwnProperty(k)) out[k] = LIB.DEFAULT_CONFIG[k];
+	}
+	var st = LIB.state(world);
+	for (k in st.cfg) {
+		if (st.cfg.hasOwnProperty(k)) out[k] = st.cfg[k];
+	}
+	return out;
+};
+
+LIB.getPoll = function (world) {
+	try {
+		var v = world.getWorlddata(LIB.WORLD_KEY).get("poll");
+		return v ? Number(v) : 0;
+	} catch (e) { return 0; }
+};
+
+LIB.setPoll = function (world, t) {
+	try { world.getWorlddata(LIB.WORLD_KEY).put("poll", Number(t)); } catch (e) {}
+};
+
+// =====================================================================
+// Per-NPC state (npc.getStoreddata) — self-pruning: dies with the NPC.
+// =====================================================================
+LIB.npcGet = function (npc) {
+	try {
+		var s = npc.getStoreddata().get(LIB.PC_KEY);
+		if (!s) return null;
+		var st = JSON.parse(String(s));
+		return (typeof st === "object" && st !== null) ? st : null;
+	} catch (e) { return null; }
+};
+
+LIB.npcSet = function (npc, st) {
+	try { npc.getStoreddata().put(LIB.PC_KEY, JSON.stringify(st)); } catch (e) {}
+};
+
+// =====================================================================
+// Titles — "[Faction] Guard" / "[Faction] Raider". The title is the
+// soldier's permanent identity; NPC-vs-NPC hostility parses it.
+// =====================================================================
+LIB.titleOf = function (faction, role) {
+	return "[" + faction + "] " + (role === "raider" ? "Raider" : "Guard");
+};
+
+LIB.parseTitle = function (name) {
+	if (name === null || name === undefined) return null;
+	var m = String(name).match(/^\[([^\]]+)\]\s*(Guard|Raider)$/);
+	if (!m) return null;
+	return { faction: m[1], role: m[2] === "Guard" ? "guard" : "raider" };
+};
+
+LIB.setTitle = function (npc, faction, role) {
+	try { npc.setName(LIB.titleOf(faction, role)); } catch (e) {}
+};
+
+// =====================================================================
+// Factions interop (reflection bridge inside CustomNPCs)
+// =====================================================================
+LIB.FI = function () { return LIB.java("noppes.npcs.util.FactionsInterop"); };
+
+LIB.claimAt = function (world, x, y, z) {
+	try { return LIB.FI().getClaimingFaction(world.getMCLevel(), world.getMCBlockPos(x, y, z)); }
+	catch (e) { return null; }
+};
+
+LIB.playerFaction = function (player) {
+	try { return LIB.FI().getPlayerFaction(player.getMCEntity()); }
+	catch (e) { return null; }
+};
+
+LIB.allied = function (a, b) {
+	if (!a || !b || a === b) return false;
+	try { return !!LIB.FI().areAllied(a, b); } catch (e) { return false; }
+};
+
+// hostile = different faction and not allied (factionless counts as hostile)
+LIB.hostileFaction = function (a, b) {
+	if (!a) return true;
+	if (a === b) return false;
+	return !LIB.allied(a, b);
+};
+
+LIB.isCommander = function (rank) {
+	return rank === "OWNER" || rank === "LEADER" || rank === "COMMANDER";
+};
+
+// =====================================================================
+// Distances
+// =====================================================================
+LIB.dist3 = function (ax, ay, az, bx, by, bz) {
+	var dx = ax - bx, dy = ay - by, dz = az - bz;
+	return Math.sqrt(dx * dx + dy * dy + dz * dz);
+};
+
+// loaded-chunk test. NOTE: raw MC calls (level.getChunkSource().hasChunk)
+// do NOT reliably resolve from scripts on every runtime naming — use the
+// CustomNPCs world wrapper's own isChunkLoaded(blockX, blockZ) instead
+// (mod class, resolves everywhere). MC call kept only as last fallback.
+LIB.chunkLoaded = function (world, bx, bz) {
+	if (!world) return false;
+	try {
+		if (world.isChunkLoaded) return !!world.isChunkLoaded(bx, bz);
+	} catch (e) {}
+	try {
+		var level = world.getMCLevel();
+		return level.getChunkSource().hasChunk(bx >> 4, bz >> 4);
+	} catch (e2) { return false; }
+};
+
+LIB.distEnt = function (a, b) {
+	return LIB.dist3(a.getX(), a.getY(), a.getZ(), b.getX(), b.getY(), b.getZ());
+};
+
+// Top solid block Y in a column, scanning down from fromY+24 (API blocks
+// only — raw MC heightmap calls don't resolve from scripts everywhere).
+// Returns null when nothing solid is found down to y=-64.
+LIB.surfaceTopBlockY = function (world, bx, bz, fromY) {
+	try {
+		var api = LIB.api();
+		var top = (fromY === null || fromY === undefined) ? 320 : Math.min(319, Math.floor(fromY) + 24);
+		for (var y = top; y >= -64; y--) {
+			var b = null;
+			try { b = world.getBlock(api.getIPos(bx, y, bz)); } catch (e) { continue; }
+			if (b && !b.isAir()) return y;
+		}
+	} catch (e2) {}
+	return null;
+};
+
+// =====================================================================
+// Raid events (Factions Java ring buffer, polled by raidcore)
+// =====================================================================
+LIB.recentRaidsOn = function (factionName, sinceMillis) {
+	var out = [];
+	var IM = LIB.tryJava("io.icker.factions.core.InteractionManager");
+	if (!IM) return out;
+	try {
+		var list = IM.getRecentNpcRaids(sinceMillis);
+		if (!list) return out;
+		for (var i = 0; i < list.size(); i++) {
+			var ev = list.get(i);
+			if (String(ev.defender) === factionName) out.push(ev);
+		}
+	} catch (e) {}
+	return out;
+};
+
+LIB.applyRaid = function (world, x, y, z, attackerFaction, amount) {
+	var IM = LIB.tryJava("io.icker.factions.core.InteractionManager");
+	if (!IM) return;
+	IM.applyNpcBreakPenalty(world.getMCLevel(), world.getMCBlockPos(x, y, z),
+		String(attackerFaction), Number(amount));
+};
+
+LIB.factionWealth = function (faction) {
+	try {
+		var Faction = LIB.tryJava("io.icker.factions.api.persistents.Faction");
+		if (!Faction) return 0;
+		var f = Faction.getByName(String(faction));
+		return f ? Number(f.getWealthPower()) : 0;
+	} catch (e) { return 0; }
+};
+
+// =====================================================================
+// Soldier registry — live scan, no stored roster to prune.
+// =====================================================================
+LIB.soldiersOf = function (api, faction, role) {
+	var out = [];
+	var worlds;
+	try { worlds = api.getIWorlds(); } catch (e) { return out; }
+	for (var w = 0; w < worlds.length; w++) {
+		var ents = null;
+		try { ents = worlds[w].getAllEntities(2); } catch (e2) {}   // 2 = NPCs
+		if (!ents) continue;
+		for (var i = 0; i < ents.length; i++) {
+			var e = ents[i];
+			try {
+				if (!e.isAlive()) continue;
+				var st = LIB.npcGet(e);
+				if (!st || st.faction !== faction) continue;
+				if (role && st.role !== role) continue;
+				out.push({ npc: e, st: st, world: worlds[w] });
+			} catch (err) {}
+		}
+	}
+	return out;
+};
+
+LIB.countSoldiers = function (api, faction, role) {
+	return LIB.soldiersOf(api, faction, role).length;
+};
+
+// =====================================================================
+// Combat — ONE shared acquire path for guards AND raiders (symmetric):
+// hostile players (relation) + enemy soldiers (title) in range.
+// =====================================================================
+LIB.acquireTargets = function (npc, myFaction, range) {
+	var world = npc.getWorld();
+	var best = null, bestD = range, i, e, d;
+
+	var players = null;
+	try { players = world.getNearbyEntities(npc.getPos(), range, 1); } catch (err) {}  // 1 = players
+	if (players) {
+		for (i = 0; i < players.length; i++) {
+			e = players[i];
+			try {
+				if (!e.isAlive()) continue;
+				var pf = LIB.playerFaction(e);
+				if (!LIB.hostileFaction(pf, myFaction)) continue;
+				d = LIB.distEnt(npc, e);
+				if (d < bestD) { bestD = d; best = e; }
+			} catch (err) {}
+		}
+	}
+
+	var npcs = null;
+	try { npcs = world.getNearbyEntities(npc.getPos(), range, 2); } catch (err2) {}
+	if (npcs) {
+		for (i = 0; i < npcs.length; i++) {
+			e = npcs[i];
+			try {
+				if (!e.isAlive()) continue;
+				if (e.getUUID() === npc.getUUID()) continue;
+				var ti = LIB.parseTitle(e.getName());
+				if (!ti) continue;                                  // not a soldier → ignore
+				if (!LIB.hostileFaction(ti.faction, myFaction)) continue;
+				d = LIB.distEnt(npc, e);
+				if (d < bestD) { bestD = d; best = e; }
+			} catch (err3) {}
+		}
+	}
+
+	if (best) {
+		var changed = true;
+		try {
+			var prev = npc.getAttackTarget();
+			changed = !prev || String(prev.getUUID()) !== String(best.getUUID());
+		} catch (err6) {}
+		try { npc.setAttackTarget(best); } catch (err4) {}
+		if (changed) {
+			try { log("[lib] " + npc.getName() + " acquired " + best.getName()); } catch (err7) {}
+		}
+	} else {
+		// No chosen hostile in range: leave any retaliation target alone
+		// (soldiers fight back against whoever attacked them) — EXCEPT
+		// targets from our own faction / allies (own-faction exception).
+		try {
+			var cur = npc.getAttackTarget();
+			if (cur && cur.isAlive() && LIB.isFriendlyToUs(cur, myFaction)) {
+				try { log("[lib] " + npc.getName() + " clearing friendly target " + cur.getName()); } catch (err6) {}
+				npc.setAttackTarget(null);
+			}
+		} catch (err5) {}
+	}
+};
+
+// own-faction or allied? (players: Factions relation; soldiers: title)
+// factionless players and non-soldier NPCs/mobs are NOT friendly here —
+// retaliation against them is preserved.
+LIB.isFriendlyToUs = function (e, myFaction) {
+	try {
+		if (!e || !myFaction) return false;
+		var isPlayer = false;
+		try { isPlayer = !!(e.typeOf && e.typeOf(1)); } catch (err) {}
+		if (isPlayer) {
+			var pf = LIB.playerFaction(e);
+			return pf !== null && !LIB.hostileFaction(pf, myFaction);
+		}
+		var ti = LIB.parseTitle(e.getName());
+		if (ti) return !LIB.hostileFaction(ti.faction, myFaction);
+		return false;
+	} catch (err2) { return false; }
+};
+
+// true when any hostile player OR enemy soldier is within range
+LIB.hostileNear = function (npc, myFaction, range) {
+	var world = npc.getWorld();
+	var i, e;
+	var players = null;
+	try { players = world.getNearbyEntities(npc.getPos(), range, 1); } catch (err) {}
+	if (players) {
+		for (i = 0; i < players.length; i++) {
+			try {
+				e = players[i];
+				if (e.isAlive() && LIB.hostileFaction(LIB.playerFaction(e), myFaction)) return true;
+			} catch (err2) {}
+		}
+	}
+	var npcs = null;
+	try { npcs = world.getNearbyEntities(npc.getPos(), range, 2); } catch (err3) {}
+	if (npcs) {
+		for (i = 0; i < npcs.length; i++) {
+			try {
+				e = npcs[i];
+				if (!e.isAlive() || e.getUUID() === npc.getUUID()) continue;
+				var ti = LIB.parseTitle(e.getName());
+				if (ti && LIB.hostileFaction(ti.faction, myFaction)) return true;
+			} catch (err4) {}
+		}
+	}
+	return false;
+};
+
+// =====================================================================
+// Spawn placement — soldiers only ever spawn inside their OWN claims,
+// in LOADED chunks only. Randomized, no minimum separation. [DECIDED]
+// radius: search radius around the anchor point.
+// =====================================================================
+LIB.placeSoldierSpawns = function (world, faction, ax, ay, az, count, cfg, radius) {
+	var out = [];
+	if (count <= 0) return out;
+	var Faction = LIB.tryJava("io.icker.factions.api.persistents.Faction");
+	var Claim = LIB.tryJava("io.icker.factions.api.persistents.Claim");
+	if (!Faction || !Claim) {
+		try { log("[lib] placeSoldierSpawns: Faction/Claim class unavailable"); } catch (e0) {}
+		return out;
+	}
+
+	var fac = null;
+	try { fac = Faction.getByName(String(faction)); } catch (e) {}
+	if (!fac) {
+		try { log("[lib] placeSoldierSpawns: faction not found by name '" + faction + "'"); } catch (e0b) {}
+		return out;
+	}
+
+	var dim = null;
+	try { dim = String(world.getDimension().getId()); } catch (e2) { return out; }
+
+	var claims = null;
+	try { claims = Claim.getByFaction(fac.getID()); } catch (e3) {
+		try { log("[lib] placeSoldierSpawns: getByFaction failed: " + e3); } catch (e3b) {}
+		return out;
+	}
+	if (!claims || claims.size() === 0) {
+		try { log("[lib] placeSoldierSpawns: faction '" + faction + "' has no claims"); } catch (e3c) {}
+		return out;
+	}
+
+	var near = [], all = [], i, sampleLevel = null;
+	for (i = 0; i < claims.size(); i++) {
+		var c = claims.get(i);
+		if (sampleLevel === null) sampleLevel = String(c.level);
+		if (String(c.level) !== dim) continue;
+		var cx = c.x * 16 + 8, cz = c.z * 16 + 8;
+		var d = Math.sqrt((cx - ax) * (cx - ax) + (cz - az) * (cz - az));
+		var entry = { c: c, d: d };
+		all.push(entry);
+		if (d <= radius) near.push(entry);
+	}
+	if (all.length === 0) {
+		try { log("[lib] placeSoldierSpawns: no claims in dim '" + dim + "' (sample claim level '" + sampleLevel + "', total claims " + claims.size() + ")"); } catch (e3d) {}
+		return out;
+	}
+
+	var pool = near;
+	if (pool.length === 0) {
+		// no claim chunk near the anchor → nearest claim chunk of the
+		// faction; the guard init pathfinds toward the raid point.
+		all.sort(function (p, q) { return p.d - q.d; });
+		pool = [all[0]];
+	} else if (pool.length < cfg.minChunksForFullRadius) {
+		// radius shrinks to the chunks that actually exist near the anchor
+		all.sort(function (p, q) { return p.d - q.d; });
+		pool = all.slice(0, cfg.minChunksForFullRadius);
+		pool = pool.filter(function (e2) { return e2.d <= radius; });
+		if (pool.length === 0) pool = [all[0]];
+	}
+
+	var tries = 0;
+	while (out.length < count && tries < count * 8) {
+		tries++;
+		var e4 = pool[out.length % pool.length];       // round-robin chunks
+		var bx = e4.c.x * 16 + Math.floor(Math.random() * 16);
+		var bz = e4.c.z * 16 + Math.floor(Math.random() * 16);
+		if (!LIB.chunkLoaded(world, bx, bz)) continue;   // loaded chunks only
+		var topY = LIB.surfaceTopBlockY(world, bx, bz, ay);
+		var gy = (topY === null || topY === undefined) ? Math.floor(ay) : topY;
+		out.push({ x: bx + 0.5, y: gy + 1, z: bz + 0.5 });
+	}
+	if (out.length === 0) {
+		try {
+			log("[lib] placeSoldierSpawns: 0 spots after " + tries + " tries (pool=" + pool.length
+				+ ", anchor chunk loaded=" + LIB.chunkLoaded(world, Math.floor(ax), Math.floor(az)) + ")");
+		} catch (e8) {}
+	}
+	return out;
+};
+
+// =====================================================================
+// Armory — ROOM BOUNDING BOX gear pool (section 6.2 of the plan).
+// =====================================================================
+
+// returns {x1,y1,z1,x2,y2,z2,dim} normalized, or null
+LIB.normalizeBox = function (x1, y1, z1, x2, y2, z2, dim) {
+	if (isNaN(x1) || isNaN(y1) || isNaN(z1) || isNaN(x2) || isNaN(y2) || isNaN(z2)) return null;
+	var b = {
+		x1: Math.min(x1, x2), x2: Math.max(x1, x2),
+		y1: Math.min(y1, y2), y2: Math.max(y1, y2),
+		z1: Math.min(z1, z2), z2: Math.max(z1, z2),
+		dim: String(dim)
+	};
+	var vol = (b.x2 - b.x1 + 1) * (b.y2 - b.y1 + 1) * (b.z2 - b.z1 + 1);
+	if (vol <= 0 || vol > LIB.DEFAULT_CONFIG.armoryMaxVolume) return null;
+	return b;
+};
+
+LIB.boxVolume = function (room) {
+	return (room.x2 - room.x1 + 1) * (room.y2 - room.y1 + 1) * (room.z2 - room.z1 + 1);
+};
+
+// every chunk the box overlaps must be claimed by the faction
+LIB.boxInClaim = function (world, room, faction) {
+	try {
+		var FI = LIB.FI();
+		var level = world.getMCLevel();
+		var cx1 = Math.floor(room.x1 / 16), cx2 = Math.floor(room.x2 / 16);
+		var cz1 = Math.floor(room.z1 / 16), cz2 = Math.floor(room.z2 / 16);
+		for (var cx = cx1; cx <= cx2; cx++) {
+			for (var cz = cz1; cz <= cz2; cz++) {
+				var f = FI.getClaimingFaction(level, world.getMCBlockPos(cx * 16 + 8, room.y1, cz * 16 + 8));
+				if (f === null || String(f) !== String(faction)) return false;
+			}
+		}
+		return true;
+	} catch (e) { return false; }
+};
+
+// runs fn with the room's chunks force-loaded; releases ONLY the chunks
+// we loaded ourselves, even on error. Raw MC calls (setChunkForced) may
+// not resolve on every runtime naming, so fall back to /forceload.
+LIB.withRoomChunks = function (world, room, fn) {
+	var api = null;
+	try { api = LIB.api(); } catch (e0) {}
+	var level = null;
+	try { level = world.getMCLevel(); } catch (e1) {}
+	var loaded = [];   // [cx, cz, "mc"|"cmd"]
+	var cx1 = Math.floor(room.x1 / 16), cx2 = Math.floor(room.x2 / 16);
+	var cz1 = Math.floor(room.z1 / 16), cz2 = Math.floor(room.z2 / 16);
+	for (var cx = cx1; cx <= cx2; cx++) {
+		for (var cz = cz1; cz <= cz2; cz++) {
+			if (LIB.chunkLoaded(world, cx * 16, cz * 16)) continue;
+			var done = false;
+			try {
+				if (level && level.setChunkForced(cx, cz, true)) { loaded.push([cx, cz, "mc"]); done = true; }
+			} catch (e) {}
+			if (!done) {
+				try {
+					if (api) api.executeCommand(world, "forceload add " + cx + " " + cz);
+					if (LIB.chunkLoaded(world, cx * 16, cz * 16)) loaded.push([cx, cz, "cmd"]);
+				} catch (e2) {}
+			}
+		}
+	}
+	try {
+		return fn();
+	} finally {
+		for (var i = 0; i < loaded.length; i++) {
+			try {
+				if (loaded[i][2] === "cmd") {
+					if (api) api.executeCommand(world, "forceload remove " + loaded[i][0] + " " + loaded[i][1]);
+				} else if (level) {
+					level.setChunkForced(loaded[i][0], loaded[i][1], false);
+				}
+			} catch (e3) {}
+		}
+	}
+};
+
+// all chests inside the box (chunks force-loaded for the scan only)
+LIB.scanChests = function (world, room) {
+	var self = LIB;
+	return LIB.withRoomChunks(world, room, function () {
+		var out = [];
+		var api = LIB.api();
+		for (var y = room.y1; y <= room.y2; y++) {
+			for (var x = room.x1; x <= room.x2; x++) {
+				for (var z = room.z1; z <= room.z2; z++) {
+					try {
+						var block = world.getBlock(api.getIPos(x, y, z));
+						if (block && block.isContainer()) {
+							var cont = block.getContainer();
+							if (cont) out.push({ block: block, cont: cont });
+						}
+					} catch (e) {}
+				}
+			}
+		}
+		return out;
+	});
+};
+
+LIB.isGun = function (stack) {
+	try {
+		if (!stack || stack.isEmpty()) return false;
+		var nbt = stack.getNbt();
+		if (!nbt) return false;
+		return String(nbt.getString("GunId")).length > 0;
+	} catch (e) { return false; }
+};
+
+LIB.gunId = function (stack) {
+	try {
+		var nbt = stack.getNbt();
+		return nbt ? String(nbt.getString("GunId")) : "";
+	} catch (e) { return "";
+	}
+};
+
+// INPCInventory armor order: 0 head, 1 body, 2 legs, 3 boots
+// Name-based first (works on every runtime naming); MC ArmorItem type
+// check only as enhancement — raw MC class refs don't resolve from
+// scripts on all runtimes.
+LIB.armorSlotOf = function (stack) {
+	try {
+		if (!stack || stack.isEmpty()) return null;
+		var nm = String(stack.getName()).toLowerCase();
+		if (nm.indexOf("_helmet") !== -1 || nm.indexOf("_hat") !== -1
+			|| nm.indexOf("skull") !== -1 || nm.indexOf("head") !== -1) return "head";
+		if (nm.indexOf("_chestplate") !== -1 || nm.indexOf("_body") !== -1
+			|| nm.indexOf("elytra") !== -1) return "chest";
+		if (nm.indexOf("_leggings") !== -1) return "legs";
+		if (nm.indexOf("_boots") !== -1) return "feet";
+	} catch (e) {}
+	try {
+		var ArmorItem = LIB.java("net.minecraft.world.item.ArmorItem");
+		var mc = stack.getMCItemStack().getItem();
+		if (mc instanceof ArmorItem) return String(mc.getEquipmentSlot().getName());
+	} catch (e2) {}
+	return null;
+};
+
+// the IWorld a room lives in (rooms carry their dimension id)
+LIB.worldForRoom = function (fallbackWorld, room) {
+	try {
+		if (room && room.dim) {
+			var w = LIB.api().getIWorld(String(room.dim));
+			if (w) return w;
+		}
+	} catch (e) {}
+	return fallbackWorld;
+};
+
+// =====================================================================
+// EQUIP — pull gun + matching ammo + armor from the faction's armory
+// rooms on spawn. Real ItemStacks (durability preserved). Called from
+// defender/soldier init. Mutates st (sets st.equipped).
+// =====================================================================
+LIB.equip = function (npc, st, world, cfg) {
+	st.equipped = true;
+	// TACZ real-gears mode: NPC fires the held gun like a player and pulls
+	// reload ammo from its drop-inventory slots.
+	try { npc.useRealGears(true); } catch (e0) {}
+	var inv = npc.getInventory();
+	try {
+		var rh = inv.getRightHand();
+		if (rh && !rh.isEmpty()) return "armed";
+	} catch (e) {}
+
+	var state = LIB.state(world);
+	var rooms = (state.armories && state.armories[st.faction]) || [];
+	if (rooms.length === 0) return "no-room";
+
+	// pool = every item in every VALID room's chests
+	var pool = [];
+	for (var r = 0; r < rooms.length; r++) {
+		try {
+			var rworld = LIB.worldForRoom(world, rooms[r]);
+			if (!rworld) continue;
+			if (!LIB.boxInClaim(rworld, rooms[r], st.faction)) continue;   // claim changed → skip
+			var chests = LIB.scanChests(rworld, rooms[r]);
+			for (var ci = 0; ci < chests.length; ci++) {
+				var cont = chests[ci].cont;
+				for (var i = 0; i < cont.getSize(); i++) {
+					try {
+						var s = cont.getSlot(i);
+						if (s && !s.isEmpty()) pool.push({ c: cont, i: i, s: s, used: false });
+					} catch (e2) {}
+				}
+			}
+		} catch (e3) {}
+	}
+	if (pool.length === 0) return "dry";
+
+	var takenCount = 0;
+
+	// --- gun (prefer loadout's preferredGunId when present) ---
+	var pref = null;
+	try {
+		var lo = state.loadouts && state.loadouts[st.faction];
+		if (lo && lo.preferredGunId) pref = String(lo.preferredGunId);
+	} catch (e4) {}
+	var gunEntry = null, p;
+	if (pref) {
+		for (p = 0; p < pool.length; p++) {
+			if (!pool[p].used && LIB.isGun(pool[p].s) && LIB.gunId(pool[p].s) === pref) { gunEntry = pool[p]; break; }
+		}
+	}
+	if (!gunEntry) {
+		for (p = 0; p < pool.length; p++) {
+			if (!pool[p].used && LIB.isGun(pool[p].s)) { gunEntry = pool[p]; break; }
+		}
+	}
+	var gunStack = null;
+	if (gunEntry) {
+		gunStack = gunEntry.s.copy();
+		try { inv.setRightHand(gunStack); } catch (e5) {}
+		try { gunEntry.c.setSlot(gunEntry.i, null); } catch (e6) {}
+		gunEntry.used = true;
+		takenCount++;
+	}
+
+	// --- ammo matching that gun → NPC drop slots 0..2 (TACZ reads them) ---
+	if (gunStack) {
+		var TGI = LIB.tryJava("noppes.npcs.util.TaczGearsInterop");
+		if (TGI) {
+			var slots = 0;
+			for (p = 0; p < pool.length && slots < 3; p++) {
+				var e7 = pool[p];
+				if (e7.used || LIB.isGun(e7.s)) continue;
+				try {
+					if (TGI.isAmmoOfGun(gunStack.getMCItemStack(), e7.s.getMCItemStack())) {
+						inv.setDropItem(slots, e7.s.copy(), 100);
+						e7.c.setSlot(e7.i, null);
+						e7.used = true;
+						slots++;
+						takenCount++;
+					}
+				} catch (e8) {}
+			}
+		}
+	}
+
+	// --- one piece per armor slot (0 head, 1 chest, 2 legs, 3 boots) ---
+	var want = ["head", "chest", "legs", "feet"];
+	for (var a = 0; a < 4; a++) {
+		try {
+			var cur = inv.getArmor(a);
+			if (cur && !cur.isEmpty()) continue;
+		} catch (e9) { continue; }
+		for (p = 0; p < pool.length; p++) {
+			var e8b = pool[p];
+			if (e8b.used) continue;
+			if (LIB.armorSlotOf(e8b.s) === want[a]) {
+				try {
+					inv.setArmor(a, e8b.s.copy());
+					e8b.c.setSlot(e8b.i, null);
+					e8b.used = true;
+					takenCount++;
+				} catch (e10) {}
+				break;
+			}
+		}
+	}
+
+	return takenCount > 0 ? "equipped" : "dry";
+};
+
+// =====================================================================
+// RETURN — move everything off the NPC back into any valid room chest
+// (durability comes back with the item). Leftovers drop at the nearest
+// room chest (or at the NPC when no room is usable). Never loses items.
+// =====================================================================
+LIB.returnGear = function (npc, st, world) {
+	if (!st) return 0;
+	var inv = npc.getInventory();
+	var items = [];
+	var take = function (it) { try { if (it && !it.isEmpty()) items.push(it); } catch (e) {} };
+
+	take(inv.getRightHand());
+	take(inv.getLeftHand());
+	take(inv.getProjectile());
+	for (var s = 0; s <= 3; s++) take(inv.getArmor(s));
+	for (var d = 0; d <= 8; d++) take(inv.getDropItem(d));   // leftover ammo
+	if (items.length === 0) return 0;
+
+	var state = LIB.state(world);
+	var rooms = (state.armories && state.armories[st.faction]) || [];
+	var placed = 0, dropBlock = null, dropWorld = null;
+
+	for (var r = 0; r < rooms.length && items.length > 0; r++) {
+		try {
+			var rworld = LIB.worldForRoom(world, rooms[r]);
+			if (!rworld) continue;
+			if (!LIB.boxInClaim(rworld, rooms[r], st.faction)) continue;
+			var chests = LIB.scanChests(rworld, rooms[r]);
+			if (chests.length && !dropBlock) { dropBlock = chests[0].block; dropWorld = rworld; }
+			for (var it = 0; it < items.length; it++) {
+				var spot = null;
+				for (var ci = 0; ci < chests.length && !spot; ci++) {
+					var cont = chests[ci].cont;
+					for (var i = 0; i < cont.getSize(); i++) {
+						try {
+							var s2 = cont.getSlot(i);
+							if (!s2 || s2.isEmpty()) { spot = { c: cont, i: i }; break; }
+						} catch (e2) {}
+					}
+				}
+				if (spot) {
+					try {
+						spot.c.setSlot(spot.i, items[it].copy());
+						items.splice(it, 1);
+						it--;
+						placed++;
+					} catch (e3) {}
+				}
+			}
+		} catch (e4) {}
+	}
+
+	// leftovers: drop at the NPC (recall happens where the soldier is);
+	// items never vanish.
+	for (var L = 0; L < items.length; L++) {
+		try { npc.dropItem(items[L]); } catch (e5) {}
+	}
+
+	LIB.clearGear(npc);
+	return placed;
+};
+
+LIB.clearGear = function (npc) {
+	var inv = npc.getInventory();
+	try { inv.setRightHand(null); } catch (e) {}
+	try { inv.setLeftHand(null); } catch (e2) {}
+	try { inv.setProjectile(null); } catch (e3) {}
+	for (var s = 0; s <= 3; s++) { try { inv.setArmor(s, null); } catch (e4) {} }
+	for (var d = 0; d <= 8; d++) { try { inv.setDropItem(d, null, 100); } catch (e5) {} }
+};
+
+// =====================================================================
+// RECALL — gear back to the armory pool, then despawn (slot freed).
+// Death is the exception: gear drops on the ground, never returned.
+// =====================================================================
+LIB.recall = function (npc, st, world, cfg) {
+	try {
+		if (!st) st = LIB.npcGet(npc);
+		if (!world) world = npc.getWorld();
+		LIB.returnGear(npc, st, world);
+	} catch (e) {
+		try { log("[lib] recall returnGear failed: " + e); } catch (e2) {}
+	}
+	try { npc.despawn(); } catch (e3) {}
+};
+
+// =====================================================================
+// DEATH — worn/held gear is NOT in getItemsRNG() (verified in source:
+// only the drops map feeds it), so the died hook must add it to
+// event.droppedItems or armor/guns would vanish. Ammo in drop slots is
+// already included by the engine.
+// =====================================================================
+LIB.appendWornToDrops = function (event, npc) {
+	try {
+		var inv = npc.getInventory();
+		var add = [];
+		var push = function (it) { try { if (it && !it.isEmpty()) add.push(it); } catch (e) {} };
+		push(inv.getRightHand());
+		push(inv.getLeftHand());
+		push(inv.getProjectile());
+		for (var s = 0; s <= 3; s++) push(inv.getArmor(s));
+		if (add.length === 0) return;
+
+		var merged = [];
+		var old = event.droppedItems;
+		if (old) {
+			for (var j = 0; j < old.length; j++) merged.push(old[j]);
+		}
+		for (var k = 0; k < add.length; k++) merged.push(add[k]);
+		try {
+			event.droppedItems = Java.to(merged, "noppes.npcs.api.item.IItemStack[]");
+		} catch (e2) {
+			// fallback: spawn the worn gear directly at the death spot
+			for (var m = 0; m < add.length; m++) {
+				try { npc.dropItem(add[m]); } catch (e3) {}
+			}
+		}
+	} catch (e) {
+		try { log("[lib] appendWornToDrops failed: " + e); } catch (e2) {}
+	}
+};
+
+// =====================================================================
+// SOLDIER INIT (shared by defender.js + soldier.js) — the clone's init
+// fires from reset() right after raidcore writes its state, so state is
+// always present for real deployments. A template NPC without fnpc
+// state was NOT spawned by raidcore → stray → despawn itself (the forge
+// script is the only spawner).
+// =====================================================================
+LIB.soldierInit = function (event, role, healthCfgKey, aggroCfgKey) {
+	var npc = event.npc;
+	var world = npc.getWorld();
+	var cfg = LIB.config(world);
+	var st = LIB.npcGet(npc);
+	if (!st || st.role !== role) {
+		try { log("[lib] stray " + role + " despawned (no fnpc state)"); } catch (e) {}
+		try { npc.despawn(); } catch (e2) {}
+		return null;
+	}
+	if (!st.spawnedAt) st.spawnedAt = Date.now();
+	if (!st.postHome) st.postHome = { x: npc.getX(), y: npc.getY(), z: npc.getZ() };
+	if (st.scanOffset === undefined) st.scanOffset = Math.floor(Math.random() * 20);
+
+	LIB.setTitle(npc, st.faction, role);
+	try { npc.getStats().setRespawnType(3); } catch (e3) {}      // 3 = never respawn
+	// Script drives all movement (follow/leash): the template AI's
+	// return-home would fight navigateTo orders between our scans.
+	try { npc.getAi().setReturnsHome(false); } catch (e3b) {}
+	// Retaliation stays ON (Normal): soldiers fight back against whoever
+	// attacks them. The own-faction exception is enforced script-side
+	// (target() handler + acquireTargets clear) — see lib.isFriendlyToUs.
+	try { npc.getAi().setRetaliateType(0); } catch (e3c) {}
+	try { npc.getStats().setMaxHealth(cfg[healthCfgKey]); } catch (e4) {}
+	try { npc.setHealth(cfg[healthCfgKey]); } catch (e5) {}
+	try { npc.getStats().setAggroRange(cfg[aggroCfgKey]); } catch (e6) {}
+
+	var eq = "skipped";
+	try { log("[lib] init entered: role=" + role + " faction='" + st.faction + "'"); } catch (e6b) {}
+	try { eq = LIB.equip(npc, st, world, cfg); }
+	catch (e6c) { try { log("[lib] equip THREW for " + role + ": " + e6c); } catch (e6d) {} }
+	st.equipStatus = eq;
+	LIB.npcSet(npc, st);
+	try { log("[lib] init " + role + " '" + st.faction + "' equip=" + eq + " title='" + npc.getName() + "'"); } catch (e7) {}
+	return { npc: npc, world: world, cfg: cfg, st: st };
+};
+
+// ~1 Hz per-NPC scan gate. CNPC only dispatches the script tick every
+// 10 game ticks at a FIXED phase (tickCount % 10 == 0), so gating on
+// (age % 20) can miss forever depending on phase — gate on wall-clock
+// time in tempdata instead (dispatch cadence is 2 Hz, scan at ~1 Hz).
+LIB.scanDue = function (npc, st) {
+	try {
+		var td = npc.getTempdata();
+		var now = Date.now();
+		var last = td.get("fnpcScanAt");
+		last = last ? Number(last) : 0;
+		if (now - last >= 1000) {
+			td.put("fnpcScanAt", now);
+			return true;
+		}
+		return false;
+	} catch (e) { return true; }
+};
