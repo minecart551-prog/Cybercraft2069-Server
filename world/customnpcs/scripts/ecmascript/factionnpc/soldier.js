@@ -146,12 +146,22 @@ function tick(event) {
 			}
 			var spot = st.raidSpot;
 			var dSpot = LIB.dist3(npc.getX(), npc.getY(), npc.getZ(), spot.x, spot.y, spot.z);
-			if (dSpot > 3.5) {
+			var dTarget = LIB.dist3(npc.getX(), npc.getY(), npc.getZ(), st.target.x, st.target.y, st.target.z);
+			if (dSpot > 3.5 && dTarget > 16) {
 				fnpcAnim(npc, FNP_ANIM_NONE);
-				try { npc.navigateTo(spot.x, spot.y, spot.z, 2.2); } catch (e5) {}
+				// stuck approaching the same spot? snap there after ~8 scans
+				var tries = 0;
+				try { tries = Number(npc.getTempdata().get("raidTries") || 0) + 1; npc.getTempdata().put("raidTries", tries); } catch (e4) {}
+				if (tries >= 8) {
+					try { npc.setPosition(spot.x, spot.y, spot.z); } catch (e4b) {}
+					try { npc.getTempdata().remove("raidTries"); } catch (e4c) {}
+				} else {
+					try { npc.navigateTo(spot.x, spot.y, spot.z, 2.2); } catch (e5) {}
+				}
 				try { npc.getTempdata().remove("stealSince"); } catch (e6) {}
 				return;
 			}
+			try { npc.getTempdata().remove("raidTries"); } catch (e4d) {}
 			// in position: dance + steal on the configured interval
 			fnpcAnim(npc, FNP_ANIM_DANCE);
 			var intervalSec = (cfg.raidStealSeconds === undefined || cfg.raidStealSeconds === null)
@@ -179,6 +189,7 @@ function tick(event) {
 		fnpcAnim(npc, FNP_ANIM_NONE);
 		if (st.raidSpot) { st.raidSpot = null; LIB.npcSet(npc, st); }
 		try { npc.getTempdata().remove("stealSince"); } catch (e15) {}
+		try { npc.getTempdata().remove("raidTries"); } catch (e15b) {}
 	}
 
 	// --- follow the commander (scan pass: catch-up teleport if stranded) ---

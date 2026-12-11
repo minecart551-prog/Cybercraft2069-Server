@@ -72,9 +72,13 @@ attached file contents re-read, `init` re-runs.
 - **Deploy raiders:** stand in your own claim → *Deploy Raiders*. They spawn
   stacked at your position (y+1), fully geared from the armory, and follow you.
 - **Raid:** walk into an enemy claim that has wealth power → *Order Raid:
-  claim I'm standing in*. Raiders mine blocks (2 s each); every break moves
-  your per-NPC wealth value (`raidWealthPerBlock`, default 10) from the
-  defender to your faction and notifies them. *Stand Down* stops mining.
+  claim I'm standing in*. Raiders camp inside the claim and **dance** —
+  no blocks are actually broken; it's a simulated raid. Every
+  `raidStealSeconds` (default 2) each raider siphons its per-NPC wealth
+  value (`raidWealthPerBlock`, default 10) from the defender to your
+  faction, notifies them, and logs a raid event (so their guards alarm).
+  Stealing stops when the defender is out of wealth power. *Stand Down*
+  stops the raid and raiders resume following you.
 - **Guards:** spawn automatically ~32 blocks around any raid on your claim —
   whether the raider is your enemy's NPC squad **or a player breaking blocks
   themselves** (up to `guardsPerAlarm`, capped at `maxGuards` alive, with a
@@ -99,7 +103,7 @@ under the `state` key; override any value in its `cfg` object (defaults in
 | `guardsPerAlarm` | 4 | guards per automatic alarm deploy |
 | `raidersPerDeploy` | 4 | raiders per GUI deploy click |
 | `guardDeployCooldownSeconds` | 30 | per-faction alarm cooldown |
-| `raidWealthPerBlock` | 10 | wealth moved per NPC block break (per-NPC overridable in state) |
+| `raidWealthPerBlock` | 10 | wealth siphoned per steal tick, per raider (per-NPC overridable in state) |
 | `guardAggroRange` / `raiderAggroRange` | 24 / 16 | target acquisition ranges |
 | `guardLeashRange` | 40 | guards return home beyond this |
 | `soldierFollowRange` | 24 | raiders trail the commander within this |
@@ -109,7 +113,7 @@ under the `state` key; override any value in its `cfg` object (defaults in
 | `guardStandDownRange` | 40 | enemy scan radius for stand-down |
 | `guardHealth` / `raiderHealth` | 100 / 100 | |
 | `armoryMaxVolume` | 4096 | blocks³ cap per room box |
-| `mineSeconds` | 2 | NPC block break time |
+| `raidStealSeconds` | 2 | seconds between simulated wealth steals while raiding (`mineSeconds` kept as alias) |
 | `guardCloneTab/Name`, `raiderCloneTab/Name` | 0 / `Guard`, `Raider` | template location |
 
 Soldier identity is the title `[Faction] Guard` / `[Faction] Raider` —
@@ -123,8 +127,9 @@ hostility is parsed from it, so guards fight raiders and vice versa
 - Soldiers spawn unarmed → no valid armory room, pool dry, or the room is
   no longer fully inside your claim. The GUI counts show rooms; put TACZ
   guns + matching ammo in the room chests.
-- Guards never spawn → raids must come from NPC breaks (player raids don't
-  trigger alarms); check the defender has own claim chunks near the raid
-  point and they're loaded (a player is breaking blocks there, so they are).
+- Guards never spawn → check the defender has own claim chunks near the
+  raid point and they're loaded (someone is raiding there, so they are),
+  and that the defender isn't on alarm cooldown. Both player breaks and
+  simulated NPC raids trigger the alarm.
 - Script errors pause that container until save/reload; OPs get notified.
   Check the relevant Console tab (template NPC, or the Forge tab).

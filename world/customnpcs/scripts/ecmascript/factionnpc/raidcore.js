@@ -294,7 +294,7 @@ RC.showMain = function (player, faction) {
 
 	gui.addLabel(5, "§7Deploy/target actions need OWNER/LEADER/COMMANDER rank.", 12, 206, 416, 14);
 	gui.addLabel(6, "§7Raiders spawn in your claims and follow you. Stand in an", 12, 222, 416, 14);
-	gui.addLabel(7, "§7enemy claim and press Order Raid — they mine it for wealth.", 12, 238, 416, 14);
+	gui.addLabel(7, "§7enemy claim and press Order Raid — they siphon its wealth.", 12, 238, 416, 14);
 
 	player.showCustomGui(gui);
 };
@@ -536,12 +536,12 @@ function customGuiButton(event) {
 						var st4 = list[i].st;
 						st4.mode = "raid";
 						st4.target = target;
-						st4.mineBlock = null;
+						st4.raidSpot = null;
 						LIB.npcSet(list[i].npc, st4);
 						n++;
 					} catch (e8) {}
 				}
-				if (n > 0) player.message("§aRaid ordered on §e" + tf + "§a — " + n + " raider(s) mining.");
+				if (n > 0) player.message("§aRaid ordered on §e" + tf + "§a — " + n + " raider(s) siphoning wealth.");
 				else player.message("§cNo raiders deployed. Deploy raiders first (inside your claim).");
 			}
 			RC.showMain(player, faction);
@@ -557,7 +557,7 @@ function customGuiButton(event) {
 					var st5 = list2[j].st;
 					st5.mode = "follow";
 					st5.target = null;
-					st5.mineBlock = null;
+					st5.raidSpot = null;
 					LIB.npcSet(list2[j].npc, st5);
 					n2++;
 				} catch (e9) {}

@@ -7,7 +7,8 @@
  *           clone (state already written to storeddata), and on script
  *           reload / chunk re-init. Sets title, never-respawn, health,
  *           aggro range, and pulls gear from the armory pool.
- *   tick  — per-NPC UpdateEvent. Throttled to ~1 Hz per guard via getAge().
+ *   tick  — per-NPC UpdateEvent (dispatched every 10 game ticks by CNPC).
+ *           Throttled to ~1 Hz per guard via LIB.scanDue (wall-clock).
  *           Acquires targets (shared lib path), leashes to postHome, and
  *           runs the stand-down check (plan 3.5): no hostile in range +
  *           no recent raid event → staggered recall (gear returns first).
