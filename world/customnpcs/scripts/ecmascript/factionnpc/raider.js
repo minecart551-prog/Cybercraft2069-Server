@@ -1,14 +1,18 @@
 /*
- * soldier.js — Raider brain. Attach to the Raider TEMPLATE container
- * (inline code + [lib.js, soldier.js] attached files — see README.md).
+ * raider.js — Raider brain. Attach to the Raider TEMPLATE container
+ * (inline code + [lib.js, raider.js] attached files — see README.md).
  *
  * Behaviour (plan section 5, revised):
  *   init  — title "[Faction] Raider", never-respawn, health/aggro from
  *           config, gear from the armory pool (same path as guards).
  *   tick  — ~1 Hz scan (throttled via LIB.scanDue):
  *             * timeout / recall mode → gear returns, despawn
- *             * follow the commander (navigateTo inside follow range;
- *               light per-tick follow between scans)
+ *             * follow the group leader (the spawner) inside follow
+ *               range (light per-tick follow between scans); if the
+ *               leader is gone, the NEAREST commander-rank faction
+ *               member in this world is adopted as fallback. Follow can
+ *               be toggled off per group (st.follow === false) from the
+ *               command GUI — combat and ordered raids still happen.
  *             * acquire targets: enemy soldiers (title check) + hostile
  *               players within raiderAggroRange → setAttackTarget, so
  *               raiders fight the defender's guards symmetric to plan 3.6
@@ -55,21 +59,52 @@ function target(event) {
 	} catch (e) {}
 }
 
-function fnpcCommander(world, st) {
-	if (!st || !st.commander) return null;
+function fnpcFindPlayer(world, ref) {
+	if (!ref) return null;
 	try {
-		if (st.commander.uuid) {
-			var e = world.getEntity(String(st.commander.uuid));
+		if (ref.uuid) {
+			var e = world.getEntity(String(ref.uuid));
 			if (e && e.isAlive()) return e;
 		}
 	} catch (err) {}
 	try {
-		if (st.commander.name) {
-			var p = world.getPlayer(String(st.commander.name));
+		if (ref.name) {
+			var p = world.getPlayer(String(ref.name));
 			if (p && p.isAlive()) return p;
 		}
 	} catch (err2) {}
 	return null;
+}
+
+function fnpcValidCommander(p, faction) {
+	try {
+		if (!p || !p.isAlive()) return false;
+		if (String(LIB.playerFaction(p)) !== String(faction)) return false;
+		var rank = null;
+		try { rank = p.getFactionRank(); } catch (e) {}
+		return LIB.isCommander(rank);
+	} catch (err3) { return false; }
+}
+
+// The player this raider follows/obeys right now: its group leader (the
+// spawner) while they are a valid commander of the faction; otherwise
+// the nearest valid commander in this world (fallback adoption).
+function fnpcResolveCommander(npc, world, st) {
+	if (!st) return null;
+	var ref = st.leader || st.commander || null;
+	var p = fnpcFindPlayer(world, ref);
+	if (p && fnpcValidCommander(p, st.faction)) return p;
+	var best = null, bestD = Infinity;
+	try {
+		var players = world.getAllPlayers();
+		for (var i = 0; i < players.length; i++) {
+			var c = players[i];
+			if (!fnpcValidCommander(c, st.faction)) continue;
+			var d = LIB.distEnt(npc, c);
+			if (d < bestD) { bestD = d; best = c; }
+		}
+	} catch (err) {}
+	return best;
 }
 
 function fnpcFollowSpeed(d) {
@@ -82,12 +117,13 @@ function fnpcFollowSpeed(d) {
 // re-issued frequently or the path goes stale/AI wanders off. Skipped
 // while in combat or while raiding (scan pass owns raid positioning).
 function fnpcLightFollow(npc, world, st) {
+	if (st.follow === false) return;
 	try {
 		if (st.mode === "raid" && st.target) return;
 		var tgt = null;
 		try { tgt = npc.getAttackTarget(); } catch (e) {}
 		if (tgt) return;
-		var commander = fnpcCommander(world, st);
+		var commander = fnpcResolveCommander(npc, world, st);
 		if (!commander) return;
 		var d = LIB.distEnt(npc, commander);
 		if (d > 6) {
@@ -113,7 +149,7 @@ function tick(event) {
 		return;
 	}
 
-	var commander = fnpcCommander(world, st);
+	var commander = fnpcResolveCommander(npc, world, st);
 	var dim = null;
 	try { dim = String(world.getDimension().getId()); } catch (e) {}
 
@@ -180,7 +216,7 @@ function tick(event) {
 					? st.wealthPerBlock : cfg.raidWealthPerBlock;
 				LIB.applyRaid(world, st.target.x, st.target.y, st.target.z, st.faction, amount);
 			} catch (e12) {
-				try { log("[soldier] raid steal failed: " + e12); } catch (e13) {}
+				try { log("[raider] raid steal failed: " + e12); } catch (e13) {}
 			}
 			try { td.put("stealSince", now); } catch (e14) {}
 			return;
@@ -192,9 +228,9 @@ function tick(event) {
 		try { npc.getTempdata().remove("raidTries"); } catch (e15b) {}
 	}
 
-	// --- follow the commander (scan pass: catch-up teleport if stranded) ---
+	// --- follow leader/fallback (scan pass: catch-up teleport if stranded) ---
 	fnpcAnim(npc, FNP_ANIM_NONE);
-	if (commander) {
+	if (commander && st.follow !== false) {
 		var d = LIB.distEnt(npc, commander);
 		if (d > 80) {
 			// stranded far behind (chunk/path failure): snap to commander

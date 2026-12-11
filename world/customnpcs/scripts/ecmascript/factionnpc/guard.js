@@ -1,6 +1,6 @@
 /*
- * defender.js — Guard brain. Attach to the Guard TEMPLATE container
- * (inline code + [lib.js, defender.js] attached files — see README.md).
+ * guard.js — Guard brain. Attach to the Guard TEMPLATE container
+ * (inline code + [lib.js, guard.js] attached files — see README.md).
  *
  * Event flow (verified against this fork's source):
  *   init  — fires synchronously on reset() right after raidcore spawns the
@@ -26,7 +26,7 @@ function target(event) {
 	try {
 		var st = LIB.npcGet(event.npc);
 		if (st && event.entity && LIB.isFriendlyToUs(event.entity, st.faction)) {
-			try { log("[defender] cancelling friendly target " + event.entity.getName() + " for " + event.npc.getName()); } catch (e2) {}
+			try { log("[guard] cancelling friendly target " + event.entity.getName() + " for " + event.npc.getName()); } catch (e2) {}
 			event.entity = null;
 		}
 	} catch (e) {}
@@ -47,7 +47,7 @@ function tick(event) {
 		var td0 = npc.getTempdata();
 		if (!td0.get("hbLogged")) {
 			td0.put("hbLogged", 1);
-			log("[defender] tick alive: '" + npc.getName() + "' faction='" + st.faction + "' equip=" + (st.equipStatus || "?"));
+			log("[guard] tick alive: '" + npc.getName() + "' faction='" + st.faction + "' equip=" + (st.equipStatus || "?"));
 		}
 	} catch (e0) {}
 
@@ -68,9 +68,9 @@ function tick(event) {
 		if (sd === null || sd === undefined) {
 			var at = now + Math.floor(Math.random() * 3000);       // stagger 0-3 s
 			try { td.put("standDownAt", at); } catch (e4) {}
-			try { log("[defender] " + npc.getName() + " stand-down scheduled (hostile=" + hostile + ", recentRaid=" + recentRaid + ")"); } catch (e4b) {}
+			try { log("[guard] " + npc.getName() + " stand-down scheduled (hostile=" + hostile + ", recentRaid=" + recentRaid + ")"); } catch (e4b) {}
 		} else if (now >= Number(sd)) {
-			try { log("[defender] " + npc.getName() + " standing down (recall)"); } catch (e4c) {}
+			try { log("[guard] " + npc.getName() + " standing down (recall)"); } catch (e4c) {}
 			LIB.recall(npc, st, world, cfg);
 			return;
 		}

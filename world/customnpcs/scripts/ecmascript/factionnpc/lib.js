@@ -3,8 +3,8 @@
  *
  * Attached to THREE containers (one file, no duplication):
  *   1. the ForgeScript container, BEFORE factionnpc/raidcore.js
- *   2. the Guard  template container, BEFORE factionnpc/defender.js
- *   3. the Raider template container, BEFORE factionnpc/soldier.js
+ *   2. the Guard  template container, BEFORE factionnpc/guard.js
+ *   3. the Raider template container, BEFORE factionnpc/raider.js
  *
  * A ScriptContainer concatenates all attached files into ONE eval, so these
  * functions are in scope for whichever script shares the container.
@@ -128,8 +128,11 @@ LIB.npcSet = function (npc, st) {
 };
 
 // =====================================================================
-// Titles — "[Faction] Guard" / "[Faction] Raider". The title is the
-// soldier's permanent identity; NPC-vs-NPC hostility parses it.
+// Titles — "[Faction] Guard" / "[Faction] Raider" live in the CustomNPCs
+// DISPLAY TITLE (shown under the nameplate name), not in the NPC name.
+// The title is the soldier's permanent identity; NPC-vs-NPC hostility
+// parses it. Legacy soldiers named "[Faction] Role" still parse via the
+// name fallback in identityOf and get their name cleaned on next init.
 // =====================================================================
 LIB.titleOf = function (faction, role) {
 	return "[" + faction + "] " + (role === "raider" ? "Raider" : "Guard");
@@ -142,8 +145,44 @@ LIB.parseTitle = function (name) {
 	return { faction: m[1], role: m[2] === "Guard" ? "guard" : "raider" };
 };
 
-LIB.setTitle = function (npc, faction, role) {
-	try { npc.setName(LIB.titleOf(faction, role)); } catch (e) {}
+// Sets the display title; also strips the legacy "[Faction] Role" name
+// (soldiers deployed before titles lived in the title slot) back to the
+// plain template/clone name. Fresh clones already have a plain name.
+LIB.setTitle = function (npc, faction, role, plainName) {
+	try { npc.getDisplay().setTitle(LIB.titleOf(faction, role)); } catch (e) {}
+	try {
+		if (LIB.parseTitle(npc.getName())) {
+			npc.setName(plainName || (role === "raider" ? "Raider" : "Guard"));
+		}
+	} catch (e2) {}
+};
+
+// soldier identity of any entity: display title first, name as legacy
+// fallback. Returns {faction, role} or null. Players have no display.
+LIB.identityOf = function (e) {
+	try {
+		if (e && e.getDisplay) {
+			var t = LIB.parseTitle(e.getDisplay().getTitle());
+			if (t) return t;
+		}
+	} catch (err) {}
+	try { return LIB.parseTitle(e.getName()); } catch (err2) { return null; }
+};
+
+// Raider group identity: every custom-deploy batch gets a group id tied
+// to its spawner (leader). Raiders deployed before groups existed fall
+// back to a legacy key derived from their recorded commander.
+LIB.leaderRefOf = function (st) {
+	return (st && (st.leader || st.commander)) || null;
+};
+
+LIB.groupKey = function (st) {
+	if (!st) return "none";
+	if (st.group) return String(st.group);
+	var r = LIB.leaderRefOf(st);
+	if (r && r.uuid) return "legacy:" + String(r.uuid);
+	if (r && r.name) return "legacy:" + String(r.name);
+	return "none";
 };
 
 // =====================================================================
@@ -314,7 +353,7 @@ LIB.acquireTargets = function (npc, myFaction, range) {
 			try {
 				if (!e.isAlive()) continue;
 				if (e.getUUID() === npc.getUUID()) continue;
-				var ti = LIB.parseTitle(e.getName());
+				var ti = LIB.identityOf(e);
 				if (!ti) continue;                                  // not a soldier → ignore
 				if (!LIB.hostileFaction(ti.faction, myFaction)) continue;
 				d = LIB.distEnt(npc, e);
@@ -359,7 +398,7 @@ LIB.isFriendlyToUs = function (e, myFaction) {
 			var pf = LIB.playerFaction(e);
 			return pf !== null && !LIB.hostileFaction(pf, myFaction);
 		}
-		var ti = LIB.parseTitle(e.getName());
+		var ti = LIB.identityOf(e);
 		if (ti) return !LIB.hostileFaction(ti.faction, myFaction);
 		return false;
 	} catch (err2) { return false; }
@@ -386,7 +425,7 @@ LIB.hostileNear = function (npc, myFaction, range) {
 			try {
 				e = npcs[i];
 				if (!e.isAlive() || e.getUUID() === npc.getUUID()) continue;
-				var ti = LIB.parseTitle(e.getName());
+				var ti = LIB.identityOf(e);
 				if (ti && LIB.hostileFaction(ti.faction, myFaction)) return true;
 			} catch (err4) {}
 		}
@@ -871,7 +910,7 @@ LIB.appendWornToDrops = function (event, npc) {
 };
 
 // =====================================================================
-// SOLDIER INIT (shared by defender.js + soldier.js) — the clone's init
+// SOLDIER INIT (shared by guard.js + raider.js) — the clone's init
 // fires from reset() right after raidcore writes its state, so state is
 // always present for real deployments. A template NPC without fnpc
 // state was NOT spawned by raidcore → stray → despawn itself (the forge
@@ -891,7 +930,7 @@ LIB.soldierInit = function (event, role, healthCfgKey, aggroCfgKey) {
 	if (!st.postHome) st.postHome = { x: npc.getX(), y: npc.getY(), z: npc.getZ() };
 	if (st.scanOffset === undefined) st.scanOffset = Math.floor(Math.random() * 20);
 
-	LIB.setTitle(npc, st.faction, role);
+	LIB.setTitle(npc, st.faction, role, role === "raider" ? cfg.raiderCloneName : cfg.guardCloneName);
 	try { npc.getStats().setRespawnType(3); } catch (e3) {}      // 3 = never respawn
 	// Script drives all movement (follow/leash): the template AI's
 	// return-home would fight navigateTo orders between our scans.
@@ -910,7 +949,7 @@ LIB.soldierInit = function (event, role, healthCfgKey, aggroCfgKey) {
 	catch (e6c) { try { log("[lib] equip THREW for " + role + ": " + e6c); } catch (e6d) {} }
 	st.equipStatus = eq;
 	LIB.npcSet(npc, st);
-	try { log("[lib] init " + role + " '" + st.faction + "' equip=" + eq + " title='" + npc.getName() + "'"); } catch (e7) {}
+	try { log("[lib] init " + role + " '" + st.faction + "' equip=" + eq + " name='" + npc.getName() + "' title='" + npc.getDisplay().getTitle() + "'"); } catch (e7) {}
 	return { npc: npc, world: world, cfg: cfg, st: st };
 };
 

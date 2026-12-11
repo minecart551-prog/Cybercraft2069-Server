@@ -13,8 +13,8 @@ Deploy both to the server's `mods/` folder and restart.
 | file | goes where |
 |---|---|
 | `lib.js` | shared helpers — attached to all three containers below |
-| `defender.js` | Guard **template** brain |
-| `soldier.js` | Raider **template** brain |
+| `guard.js` | Guard **template** brain |
+| `raider.js` | Raider **template** brain |
 | `raidcore.js` | ForgeScript global (the only spawner + GUI) |
 
 Scripts live in `<world>/customnpcs/scripts/ecmascript/factionnpc/` and are
@@ -26,8 +26,8 @@ script, so attachment ORDER matters: `lib.js` first.
 
 1. Spawn a CustomNPC, script it with the Scripter tool (`/noppes script`):
    - Language: **ECMAScript**, Enabled: **yes**
-   - Attach files: `factionnpc/lib.js`, then `factionnpc/defender.js`
-     (Guard) / `factionnpc/soldier.js` (Raider). Inline text can stay empty.
+   - Attach files: `factionnpc/lib.js`, then `factionnpc/guard.js`
+     (Guard) / `factionnpc/raider.js` (Raider). Inline text can stay empty.
    - Console tab should show no errors.
 2. Save it as a clone/template named exactly **Guard** (tab 0) and **Raider**
    (tab 0) — or change `guardCloneName`/`raiderCloneName` (+ tabs) in the
@@ -69,16 +69,37 @@ attached file contents re-read, `init` re-runs.
   `/commandcontrol` → *Armory Rooms…* → stand at two opposite corners,
   *Use my position* for A and B, *Register Room*. The whole box must be
   inside your claim (checked again on every equip/return).
-- **Deploy raiders:** stand in your own claim → *Deploy Raiders*. They spawn
-  stacked at your position (y+1), fully geared from the armory, and follow you.
+- **Deploy raiders:** stand in your own claim → *Deploy Raiders…* opens the
+  custom deploy GUI:
+  - **Raiders** field = how many to spawn (capped by free max-raider slots).
+  - Category tabs (**Gun / Helmet / Chest / Legs / Boots / Ammo**) switch a
+    scrollable list (the cybersystem-style `addScroll` widget) of what's
+    actually in your armory rooms, with counts. Click an entry to choose it
+    (▶ marks the selection). TACZ gun/ammo names are resolved server-side
+    from their TACZ index lang keys (e.g. "AK-47"), not raw item keys.
+  - Gun: a specific gun id, or *Any* (faction preferred gun, else pool).
+  - Armor: *Any* (pool piece per slot, the default), a specific piece, or *None*.
+  - Ammo: only ammo compatible with the chosen gun is listed. **Ammo rounds
+    each** = total rounds per raider split from armory stacks; blank = up
+    to 3 whole matching stacks (legacy).
+  - If the selected gun has fewer copies than requested, only that many
+    raiders deploy. Gear is taken from the chests at deploy; stacks are
+    split for ammo (leftovers stay in the chest).
+- **Groups & leaders:** each custom deploy is a **group led by its spawner**.
+  *Follow me: ON/OFF*, *Order Raid* and *Recall Raiders (mine)* only affect
+  **your** group (plus groups whose leader is gone — offline, dead, left
+  the faction, or demoted: those adopt the nearest commander-rank faction
+  member in their dimension as fallback leader). Raiders follow/obey that
+  resolved leader the same way. *Follow me: OFF* = raiders hold position
+  (no trailing/teleport-catchup) but still fight and raid when ordered.
 - **Raid:** walk into an enemy claim that has wealth power → *Order Raid:
-  claim I'm standing in*. Raiders camp inside the claim and **dance** —
-  no blocks are actually broken; it's a simulated raid. Every
+  claim I'm standing in*. Your group's raiders camp inside the claim and
+  **dance** — no blocks are actually broken; it's a simulated raid. Every
   `raidStealSeconds` (default 2) each raider siphons its per-NPC wealth
   value (`raidWealthPerBlock`, default 10) from the defender to your
   faction, notifies them, and logs a raid event (so their guards alarm).
-  Stealing stops when the defender is out of wealth power. *Stand Down*
-  stops the raid and raiders resume following you.
+  Stealing stops when the defender is out of wealth power. Order another
+  claim (or recall) to redirect/stop them; *Follow me* resumes trailing.
 - **Guards:** spawn automatically ~32 blocks around any raid on your claim —
   whether the raider is your enemy's NPC squad **or a player breaking blocks
   themselves** (up to `guardsPerAlarm`, capped at `maxGuards` alive, with a
@@ -101,7 +122,7 @@ under the `state` key; override any value in its `cfg` object (defaults in
 | `minChunksForFullRadius` | 3 | own claim chunks near a raid needed for full radius |
 | `maxGuards` / `maxRaiders` | 8 / 8 | alive caps per faction |
 | `guardsPerAlarm` | 4 | guards per automatic alarm deploy |
-| `raidersPerDeploy` | 4 | raiders per GUI deploy click |
+| `raidersPerDeploy` | 4 | default in the custom deploy GUI's Raiders field |
 | `guardDeployCooldownSeconds` | 30 | per-faction alarm cooldown |
 | `raidWealthPerBlock` | 10 | wealth siphoned per steal tick, per raider (per-NPC overridable in state) |
 | `guardAggroRange` / `raiderAggroRange` | 24 / 16 | target acquisition ranges |
@@ -116,9 +137,10 @@ under the `state` key; override any value in its `cfg` object (defaults in
 | `raidStealSeconds` | 2 | seconds between simulated wealth steals while raiding (`mineSeconds` kept as alias) |
 | `guardCloneTab/Name`, `raiderCloneTab/Name` | 0 / `Guard`, `Raider` | template location |
 
-Soldier identity is the title `[Faction] Guard` / `[Faction] Raider` —
-hostility is parsed from it, so guards fight raiders and vice versa
-(allies excepted). Nothing else should rename soldiers.
+Soldier identity is the CustomNPCs **display title** (`[Faction] Guard` /
+`[Faction] Raider`, shown under the plain nameplate name) — hostility is
+parsed from it, so guards fight raiders and vice versa (allies excepted).
+Nothing else should retitle soldiers.
 
 ## Troubleshooting
 
