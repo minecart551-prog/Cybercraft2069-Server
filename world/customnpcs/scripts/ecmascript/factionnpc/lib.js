@@ -18,7 +18,7 @@ var LIB = {};
 // override any of these via its "cfg" object.
 // =====================================================================
 LIB.DEFAULT_CONFIG = {
-	guardSpawnDistance: 32,          // blocks from raid point (spawn search radius)
+	guardSpawnDistance: 48,          // blocks from raid point (spawn search radius)
 	minChunksForFullRadius: 3,       // claim chunks needed near raid to keep full radius
 	maxGuards: 10,                    // per faction, alive at once
 	maxRaiders: 10,                   // per faction, alive at once
@@ -33,8 +33,8 @@ LIB.DEFAULT_CONFIG = {
 	raidQuietMinutes: 1,             // no-raid window required before guard stand-down
 	guardHardCapMinutes: 5,          // absolute guard lifetime cap (safety net)
 	guardStandDownRange: 40,         // enemy scan radius for stand-down
-	guardHealth: 100,
-	raiderHealth: 100,
+	guardHealth: 20,
+	raiderHealth: 20,
 	armoryMaxVolume: 4096,           // blocks^3 cap for a registered room box
 	raidStealSeconds: 2,             // seconds between simulated wealth steals while raiding
 	mineSeconds: 2,                  // legacy alias for raidStealSeconds
@@ -273,6 +273,115 @@ LIB.surfaceTopBlockY = function (world, bx, bz, fromY) {
 		}
 	} catch (e2) {}
 	return null;
+};
+
+// Top solid block within [hintY-4, hintY+2] — the walkable step window
+// (step up <= 2, drop <= 4). Null when the column has no solid block in
+// the window (taller wall / deeper hole than a guard can traverse).
+LIB.columnTopNear = function (world, bx, bz, hintY) {
+	try {
+		var api = LIB.api();
+		var top = Math.min(319, Math.floor(hintY) + 2);
+		var bot = Math.max(-64, Math.floor(hintY) - 4);
+		for (var y = top; y >= bot; y--) {
+			var b = null;
+			try { b = world.getBlock(api.getIPos(bx, y, bz)); } catch (e) { continue; }
+			if (b && !b.isAir()) return y;
+		}
+	} catch (e2) {}
+	return null;
+};
+
+// Walkable spawn cell: solid, non-liquid, non-leaves ground with two
+// air blocks above (feet + head clearance, not inside a ceiling/room).
+LIB.cellWalkable = function (world, bx, bz, y) {
+	try {
+		var api = LIB.api();
+		var g = null;
+		try { g = world.getBlock(api.getIPos(bx, y, bz)); } catch (e) { return false; }
+		if (!g || g.isAir()) return false;
+		var nm = String(g.getName());
+		if (nm.indexOf("liquid") !== -1 || nm.indexOf("water") !== -1
+			|| nm.indexOf("lava") !== -1 || nm.indexOf("leaves") !== -1) return false;
+		for (var dy = 1; dy <= 2; dy++) {
+			var b = null;
+			try { b = world.getBlock(api.getIPos(bx, y + dy, bz)); } catch (e2) { return false; }
+			if (!b || !b.isAir()) return false;
+		}
+		return true;
+	} catch (e3) { return false; }
+};
+
+// BFS over walkable surface cells from the anchor (raid point),
+// confined to loaded chunks and a ±64 box / 2500-cell budget. Returns
+// {"x,z": surfaceY} for every cell a guard could walk from the raid
+// point — walls too tall to step over, deep holes, roofs and sealed
+// interiors (whose surface is the roof/floor far from ground level)
+// stay unreachable and are excluded.
+LIB.reachableCells = function (world, ax, ay, az) {
+	var cells = {};
+	try {
+		var startX = Math.floor(ax), startZ = Math.floor(az);
+		if (!LIB.chunkLoaded(world, startX, startZ)) return cells;
+		var startY = LIB.surfaceTopBlockY(world, startX, startZ, ay);
+		if (startY === null || startY === undefined) return cells;
+		if (!LIB.cellWalkable(world, startX, startZ, startY)) {
+			var alt = LIB.columnTopNear(world, startX, startZ, startY);
+			if (alt === null || !LIB.cellWalkable(world, startX, startZ, alt)) return cells;
+			startY = alt;
+		}
+		var queue = [[startX, startZ, startY]];
+		cells[startX + "," + startZ] = startY;
+		var dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+		var qi = 0;
+		while (qi < queue.length && queue.length < 2500) {
+			var cur = queue[qi++];
+			for (var d = 0; d < 4; d++) {
+				var nx = cur[0] + dirs[d][0], nz = cur[1] + dirs[d][1];
+				var key = nx + "," + nz;
+				if (cells.hasOwnProperty(key)) continue;
+				if (Math.abs(nx - startX) > 64 || Math.abs(nz - startZ) > 64) continue;
+				if (!LIB.chunkLoaded(world, nx, nz)) continue;
+				var ny = LIB.columnTopNear(world, nx, nz, cur[2]);
+				if (ny === null) continue;
+				if (!LIB.cellWalkable(world, nx, nz, ny)) continue;
+				cells[key] = ny;
+				queue.push([nx, nz, ny]);
+			}
+		}
+	} catch (e) {}
+	return cells;
+};
+
+LIB._reachCache = null;   // {key, time, cells} — reused across alarm events at the same raid point
+
+// Spawn-candidate preference: SAME-Y first (within ±2 of the raid
+// point's level), then distance. Tier 1 walks the distance bands
+// (>=75% of radius, min 24; then >=16; then >=8; then any) restricted
+// to same-Y cells; tier 2 repeats the bands over all cells. Guards
+// thus stay on the raider's level even if that means spawning closer,
+// and only leave that level when no same-level safe spot exists at all.
+LIB.spawnBand = function (cands, radius, ay) {
+	var mins = [Math.max(24, (radius || 32) * 0.75), 16, 8, 0];
+	var hasAy = (ay !== null && ay !== undefined);
+	var b, i, inBand;
+	if (hasAy) {
+		for (b = 0; b < mins.length; b++) {
+			inBand = [];
+			for (i = 0; i < cands.length; i++) {
+				if (cands[i].d >= mins[b] && Math.abs(cands[i].y - ay) <= 2) inBand.push(cands[i]);
+			}
+			if (inBand.length > 0) return inBand;
+		}
+	}
+	for (b = 0; b < mins.length; b++) {
+		inBand = [];
+		for (i = 0; i < cands.length; i++) {
+			if (cands[i].d >= mins[b]) inBand.push(cands[i]);
+		}
+		if (inBand.length > 0) return inBand;
+	}
+	return cands;
 };
 
 // =====================================================================
@@ -514,6 +623,46 @@ LIB.placeSoldierSpawns = function (world, faction, ax, ay, az, count, cfg, radiu
 		if (pool.length === 0) pool = [all[0]];
 	}
 
+	// Smarter placement first: only spawn on walkable surface cells that
+	// are actually REACHABLE from the raid point (open ground a guard can
+	// walk from, not a sealed room / unreachable roof / pit). The BFS is
+	// cached per raid-point chunk for 20 s (raid events repeat every few
+	// seconds). Falls through to the random claim-column placement below
+	// when nothing reachable exists (e.g. raider underground).
+	try {
+		var poolChunks = {};
+		for (var pi = 0; pi < pool.length; pi++) poolChunks[pool[pi].c.x + "," + pool[pi].c.z] = true;
+		var cacheKey = Math.floor(ax / 16) + "," + Math.floor(az / 16);
+		var cells = null;
+		if (LIB._reachCache && LIB._reachCache.key === cacheKey && Date.now() - LIB._reachCache.time < 20000) {
+			cells = LIB._reachCache.cells;
+		} else {
+			cells = LIB.reachableCells(world, ax, ay, az);
+			LIB._reachCache = { key: cacheKey, time: Date.now(), cells: cells };
+		}
+		var cands = [];
+		for (var ck in cells) {
+			if (!cells.hasOwnProperty(ck)) continue;
+			var parts = ck.split(",");
+			var cx2 = Number(parts[0]), cz2 = Number(parts[1]);
+			if (!poolChunks[(cx2 >> 4) + "," + (cz2 >> 4)]) continue;
+			var dd = Math.sqrt((cx2 + 0.5 - ax) * (cx2 + 0.5 - ax) + (cz2 + 0.5 - az) * (cz2 + 0.5 - az));
+			cands.push({ x: cx2, z: cz2, y: cells[ck], d: dd });
+		}
+		if (cands.length > 0) {
+			// prefer spots at a distance; only close in when no safe
+			// far spot exists (see LIB.spawnBand)
+			var band = LIB.spawnBand(cands, radius, ay);
+			while (out.length < count) {
+				var pick = band[Math.floor(Math.random() * band.length)];
+				// +2: one extra block above ground-top (+1 = standing on
+				// the surface block; +2 spawns a block higher, per request)
+				out.push({ x: pick.x + 0.5, y: pick.y + 2, z: pick.z + 0.5 });
+			}
+			return out;
+		}
+	} catch (e9) {}
+
 	var tries = 0;
 	while (out.length < count && tries < count * 8) {
 		tries++;
@@ -523,7 +672,7 @@ LIB.placeSoldierSpawns = function (world, faction, ax, ay, az, count, cfg, radiu
 		if (!LIB.chunkLoaded(world, bx, bz)) continue;   // loaded chunks only
 		var topY = LIB.surfaceTopBlockY(world, bx, bz, ay);
 		var gy = (topY === null || topY === undefined) ? Math.floor(ay) : topY;
-		out.push({ x: bx + 0.5, y: gy + 1, z: bz + 0.5 });
+		out.push({ x: bx + 0.5, y: gy + 2, z: bz + 0.5 });   // +2: see reachable-spawn note above
 	}
 	if (out.length === 0) {
 		try {

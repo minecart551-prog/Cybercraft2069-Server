@@ -1,6 +1,6 @@
  ServerEvents.recipes(event => {
 event.remove({ mod: 'coins' }),
-event.remove({ mod: 'waterframes' }),
+event.remove({ mod: 'cybercraftplants' }),
 event.remove({ mod: 'tacz' }),
 event.remove({ mod: 'decocraft' }),
 event.remove({ mod: 'cyber_armorer' }),

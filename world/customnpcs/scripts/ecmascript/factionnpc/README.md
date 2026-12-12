@@ -62,6 +62,19 @@ Right-click with the Scripter → **Forge** tab:
 Edit any of these files on the server, then run `/noppes script reload` —
 attached file contents re-read, `init` re-runs.
 
+### Commander tool item (optional)
+
+`commandertool.js` turns any item into a Command Control tool:
+right-clicking it opens the exact same GUI as `/commandcontrol`
+(it fires trigger 777001 into raidcore).
+
+1. Script any item with the Scripter tool (`/noppes script` on the item):
+   ECMAScript, Enabled, attach `factionnpc/commandertool.js`.
+2. Give/sell that scripted item to players however you like
+   (the item itself is just the visual; all logic is server-side).
+
+No lib.js needed in the item container.
+
 ## 3. How to play
 
 - **Armory (once per faction):** build a room with chests inside your claim
@@ -106,10 +119,16 @@ attached file contents re-read, `init` re-runs.
   faction, notifies them, and logs a raid event (so their guards alarm).
   Stealing stops when the defender is out of wealth power. Order another
   claim (or recall) to redirect/stop them; *Follow me* resumes trailing.
-- **Guards:** spawn automatically ~32 blocks around any raid on your claim —
+- **Guards:** spawn automatically ~48 blocks around any raid on your claim —
   whether the raider is your enemy's NPC squad **or a player breaking blocks
   themselves** (up to `guardsPerAlarm`, capped at `maxGuards` alive, with a
-  cooldown). They also fight enemy raiders. They stand down (gear returns,
+  cooldown). Spawn spots are chosen from walkable surface cells actually
+  reachable from the raid point (not sealed rooms, unreachable roofs, or
+  pits), preferring spots at the raid point's level (±2 Y) and at a
+  distance (~`guardSpawnDistance`) — same-level spots win over farther
+  ones, and both preferences only relax when no such safe spot exists —
+  falling back to random claim surface when none is reachable.
+  They also fight enemy raiders. They stand down (gear returns,
   then despawn) when no enemy is near and no raid happened recently.
   *Configure Guard* (main screen) saves a per-faction guard loadout — same
   listpicking as raider deploy — applied to every alarm-spawned guard,
@@ -139,7 +158,7 @@ under the `state` key; override any value in its `cfg` object (defaults in
 
 | key | default | meaning |
 |---|---|---|
-| `guardSpawnDistance` | 32 | guard spawn search radius around a raid point |
+| `guardSpawnDistance` | 48 | guard spawn search radius around a raid point |
 | `minChunksForFullRadius` | 3 | own claim chunks near a raid needed for full radius |
 | `maxGuards` / `maxRaiders` | 10 / 10 | alive caps per faction |
 | `guardsPerAlarm` | 1 | guards per automatic alarm deploy |
@@ -152,7 +171,7 @@ under the `state` key; override any value in its `cfg` object (defaults in
 | `raidQuietMinutes` | 1 | no-raid window before guard stand-down |
 | `guardHardCapMinutes` | 5 | absolute guard lifetime safety net |
 | `guardStandDownRange` | 40 | enemy scan radius for stand-down |
-| `guardHealth` / `raiderHealth` | 100 / 100 | |
+| `guardHealth` / `raiderHealth` | 20 / 20 | |
 | `armoryMaxVolume` | 4096 | blocks³ cap per room box |
 | `raidStealSeconds` | 2 | seconds between simulated wealth steals while raiding (`mineSeconds` kept as alias) |
 | `guardCloneTab/Name`, `raiderCloneTab/Name` | 0 / `Guard`, `Raider` | template location |
