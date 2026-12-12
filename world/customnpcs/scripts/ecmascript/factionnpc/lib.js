@@ -35,7 +35,7 @@ LIB.DEFAULT_CONFIG = {
 	guardStandDownRange: 40,         // enemy scan radius for stand-down
 	guardHealth: 20,
 	raiderHealth: 20,
-	armoryMaxVolume: 4096,           // blocks^3 cap for a registered room box
+	armoryMaxVolume: 20000,           // blocks^3 cap for a registered room box
 	raidStealSeconds: 2,             // seconds between simulated wealth steals while raiding
 	mineSeconds: 2,                  // legacy alias for raidStealSeconds
 	guardCloneTab: 5,                // clone tab of the Guard  template
