@@ -556,15 +556,7 @@ LIB.acquireTargets = function (npc, myFaction, range, soldierRange, playerRange)
 	}
 
 	if (best) {
-		var changed = true;
-		try {
-			var prev = npc.getAttackTarget();
-			changed = !prev || String(prev.getUUID()) !== String(best.getUUID());
-		} catch (err6) {}
 		try { npc.setAttackTarget(best); } catch (err4) {}
-		if (changed) {
-			try { log("[lib] " + npc.getName() + " acquired " + best.getName()); } catch (err7) {}
-		}
 	} else {
 		// No chosen hostile in range: leave any retaliation target alone
 		// (soldiers fight back against whoever attacked them) — EXCEPT
@@ -572,7 +564,6 @@ LIB.acquireTargets = function (npc, myFaction, range, soldierRange, playerRange)
 		try {
 			var cur = npc.getAttackTarget();
 			if (cur && cur.isAlive() && LIB.isFriendlyToUs(cur, myFaction)) {
-				try { log("[lib] " + npc.getName() + " clearing friendly target " + cur.getName()); } catch (err6) {}
 				npc.setAttackTarget(null);
 			}
 		} catch (err5) {}
@@ -637,14 +628,12 @@ LIB.placeSoldierSpawns = function (world, faction, ax, ay, az, count, cfg, radiu
 	var Faction = LIB.tryJava("io.icker.factions.api.persistents.Faction");
 	var Claim = LIB.tryJava("io.icker.factions.api.persistents.Claim");
 	if (!Faction || !Claim) {
-		try { log("[lib] placeSoldierSpawns: Faction/Claim class unavailable"); } catch (e0) {}
 		return out;
 	}
 
 	var fac = null;
 	try { fac = Faction.getByName(String(faction)); } catch (e) {}
 	if (!fac) {
-		try { log("[lib] placeSoldierSpawns: faction not found by name '" + faction + "'"); } catch (e0b) {}
 		return out;
 	}
 
@@ -653,18 +642,15 @@ LIB.placeSoldierSpawns = function (world, faction, ax, ay, az, count, cfg, radiu
 
 	var claims = null;
 	try { claims = Claim.getByFaction(fac.getID()); } catch (e3) {
-		try { log("[lib] placeSoldierSpawns: getByFaction failed: " + e3); } catch (e3b) {}
 		return out;
 	}
 	if (!claims || claims.size() === 0) {
-		try { log("[lib] placeSoldierSpawns: faction '" + faction + "' has no claims"); } catch (e3c) {}
 		return out;
 	}
 
-	var near = [], all = [], i, sampleLevel = null;
+	var near = [], all = [], i;
 	for (i = 0; i < claims.size(); i++) {
 		var c = claims.get(i);
-		if (sampleLevel === null) sampleLevel = String(c.level);
 		if (String(c.level) !== dim) continue;
 		var cx = c.x * 16 + 8, cz = c.z * 16 + 8;
 		var d = Math.sqrt((cx - ax) * (cx - ax) + (cz - az) * (cz - az));
@@ -673,7 +659,6 @@ LIB.placeSoldierSpawns = function (world, faction, ax, ay, az, count, cfg, radiu
 		if (d <= radius) near.push(entry);
 	}
 	if (all.length === 0) {
-		try { log("[lib] placeSoldierSpawns: no claims in dim '" + dim + "' (sample claim level '" + sampleLevel + "', total claims " + claims.size() + ")"); } catch (e3d) {}
 		return out;
 	}
 
@@ -772,12 +757,6 @@ LIB.placeSoldierSpawns = function (world, faction, ax, ay, az, count, cfg, radiu
 		var gy = (topY === null || topY === undefined) ? Math.floor(ay) : topY;
 		out.push({ x: bx + 0.5, y: gy + 2, z: bz + 0.5 });   // +2: see reachable-spawn note above
 	}
-	if (out.length === 0) {
-		try {
-			log("[lib] placeSoldierSpawns: 0 spots after " + tries + " tries (pool=" + pool.length
-				+ ", anchor chunk loaded=" + LIB.chunkLoaded(world, Math.floor(ax), Math.floor(az)) + ")");
-		} catch (e8) {}
-	}
 	return out;
 };
 
@@ -818,6 +797,86 @@ LIB.boxInClaim = function (world, room, faction) {
 		}
 		return true;
 	} catch (e) { return false; }
+};
+
+// Auto-trim a room that is only PARTLY inside the faction's claim (e.g.
+// after losing claim chunks): returns covering rooms for the still-claimed
+// chunk columns only. Losing edge chunks yields one shrunk room; an
+// L-shaped remainder splits into a few rectangular rooms. Fully-outside
+// rooms return []; fully-inside rooms return [room] unchanged; on any
+// error the original room is returned (boxInClaim still guards callers).
+LIB.trimRoomToClaim = function (world, room, faction) {
+	try {
+		if (!room) return [];
+		var cx1 = Math.floor(room.x1 / 16), cx2 = Math.floor(room.x2 / 16);
+		var cz1 = Math.floor(room.z1 / 16), cz2 = Math.floor(room.z2 / 16);
+		var claimed = {}, total = 0, claimedCount = 0;
+		for (var cx = cx1; cx <= cx2; cx++) {
+			for (var cz = cz1; cz <= cz2; cz++) {
+				total++;
+				var f = LIB.claimAt(world, cx * 16 + 8, room.y1, cz * 16 + 8);
+				if (f !== null && f !== undefined && String(f) === String(faction)) {
+					claimed[cx + "," + cz] = true;
+					claimedCount++;
+				}
+			}
+		}
+		if (claimedCount === 0) return [];
+		if (claimedCount === total) return [room];
+
+		// decompose claimed columns into rectangles: horizontal runs per
+		// chunk row, vertically merged when consecutive rows match.
+		var out = [], openRects = [];
+		for (var rz = cz1; rz <= cz2; rz++) {
+			var currRects = [], runStart = null;
+			for (var rx = cx1; rx <= cx2 + 1; rx++) {
+				var isC = (rx <= cx2 && claimed[rx + "," + rz]) ? true : false;
+				if (isC && runStart === null) runStart = rx;
+				if (!isC && runStart !== null) {
+					var rect = {
+						x1: Math.max(runStart * 16, room.x1), x2: Math.min((rx - 1) * 16 + 15, room.x2),
+						y1: room.y1, y2: room.y2,
+						z1: Math.max(rz * 16, room.z1), z2: Math.min(rz * 16 + 15, room.z2),
+						dim: room.dim
+					};
+					var merged = null;
+					for (var oi = 0; oi < openRects.length; oi++) {
+						var orr = openRects[oi];
+						if (orr.x1 === rect.x1 && orr.x2 === rect.x2 && orr.z2 + 1 === rect.z1) { merged = orr; break; }
+					}
+					if (merged) { merged.z2 = rect.z2; currRects.push(merged); }
+					else { out.push(rect); currRects.push(rect); }
+					runStart = null;
+				}
+			}
+			openRects = currRects;
+		}
+		return out;
+	} catch (e) { return [room]; }
+};
+
+// trims every room of `faction` to its still-claimed part, persisting the
+// result when anything changed. Returns the (possibly new) room list.
+LIB.trimFactionRooms = function (world, faction, state) {
+	var rooms = [];
+	try {
+		if (!state) state = LIB.state(world);
+		rooms = (state.armories && state.armories[faction]) || [];
+		if (rooms.length === 0) return rooms;
+		var out = [], changed = false;
+		for (var r = 0; r < rooms.length; r++) {
+			var rworld = LIB.worldForRoom(world, rooms[r]);
+			var trimmed = rworld ? LIB.trimRoomToClaim(rworld, rooms[r], faction) : [rooms[r]];
+			if (trimmed.length !== 1 || trimmed[0] !== rooms[r]) changed = true;
+			for (var t = 0; t < trimmed.length; t++) out.push(trimmed[t]);
+		}
+		if (changed) {
+			if (!state.armories) state.armories = {};
+			state.armories[faction] = out;
+			LIB.saveState(world, state);
+		}
+		return out;
+	} catch (e) { return rooms; }
 };
 
 // runs fn with the room's chunks force-loaded; releases ONLY the chunks
@@ -951,7 +1010,8 @@ LIB.equip = function (npc, st, world, cfg) {
 	} catch (e) {}
 
 	var state = LIB.state(world);
-	var rooms = (state.armories && state.armories[st.faction]) || [];
+	// rooms partly outside the claim (lost chunks) are auto-trimmed first
+	var rooms = LIB.trimFactionRooms(world, st.faction, state);
 	if (rooms.length === 0) return "no-room";
 
 	// pool = every item in every VALID room's chests
@@ -1071,7 +1131,7 @@ LIB.returnGear = function (npc, st, world) {
 	if (items.length === 0) return 0;
 
 	var state = LIB.state(world);
-	var rooms = (state.armories && state.armories[st.faction]) || [];
+	var rooms = LIB.trimFactionRooms(world, st.faction, state);
 	var placed = 0, dropBlock = null, dropWorld = null;
 
 	for (var r = 0; r < rooms.length && items.length > 0; r++) {
@@ -1132,9 +1192,7 @@ LIB.recall = function (npc, st, world, cfg) {
 		if (!st) st = LIB.npcGet(npc);
 		if (!world) world = npc.getWorld();
 		LIB.returnGear(npc, st, world);
-	} catch (e) {
-		try { log("[lib] recall returnGear failed: " + e); } catch (e2) {}
-	}
+	} catch (e) {}
 	try { npc.despawn(); } catch (e3) {}
 };
 
@@ -1169,9 +1227,7 @@ LIB.appendWornToDrops = function (event, npc) {
 				try { npc.dropItem(add[m]); } catch (e3) {}
 			}
 		}
-	} catch (e) {
-		try { log("[lib] appendWornToDrops failed: " + e); } catch (e2) {}
-	}
+	} catch (e) {}
 };
 
 // =====================================================================
@@ -1206,7 +1262,7 @@ LIB.killerOf = function (event) {
 LIB.insertIntoArmory = function (world, faction, items) {
 	var placed = 0;
 	var state = LIB.state(world);
-	var rooms = (state.armories && state.armories[faction]) || [];
+	var rooms = LIB.trimFactionRooms(world, faction, state);
 	for (var r = 0; r < rooms.length && items.length > 0; r++) {
 		try {
 			var rworld = LIB.worldForRoom(world, rooms[r]);
@@ -1264,7 +1320,7 @@ LIB.trySoldierLootTransfer = function (event, npc, st) {
 			try { if (drops[d] && !drops[d].isEmpty()) items.push(drops[d].copy()); } catch (e2) {}
 		}
 
-		var placed = LIB.insertIntoArmory(world, kid.faction, items);
+		LIB.insertIntoArmory(world, kid.faction, items);
 		// whatever remains unplaced drops at the corpse via droppedItems
 		try {
 			event.droppedItems = Java.to(items, "noppes.npcs.api.item.IItemStack[]");
@@ -1274,7 +1330,6 @@ LIB.trySoldierLootTransfer = function (event, npc, st) {
 			}
 			try { event.droppedItems = Java.to([], "noppes.npcs.api.item.IItemStack[]"); } catch (e5) {}
 		}
-		try { log("[lib] " + npc.getName() + " looted by " + killer.getName() + " (" + placed + " to " + kid.faction + " armory, " + items.length + " dropped)"); } catch (e6) {}
 		return true;
 	} catch (e7) { return false; }
 };
@@ -1330,7 +1385,6 @@ LIB.soldierInit = function (event, role, healthCfgKey, aggroCfgKey) {
 	var cfg = LIB.config(world);
 	var st = LIB.npcGet(npc);
 	if (!st || st.role !== role) {
-		try { log("[lib] stray " + role + " despawned (no fnpc state)"); } catch (e) {}
 		try { npc.despawn(); } catch (e2) {}
 		return null;
 	}
@@ -1358,27 +1412,14 @@ LIB.soldierInit = function (event, role, healthCfgKey, aggroCfgKey) {
 	try { npc.getStats().setAggroRange(cfg[aggroCfgKey]); } catch (e6) {}
 
 	var eq = "skipped";
-	try { log("[lib] init entered: role=" + role + " faction='" + st.faction + "'"); } catch (e6b) {}
 	try { eq = LIB.equip(npc, st, world, cfg); }
-	catch (e6c) { try { log("[lib] equip THREW for " + role + ": " + e6c); } catch (e6d) {} }
-	// TEMP-DIAG: the template's original combat profile (before our caps).
-	try {
-		var cdInv = npc.getInventory();
-		var cdP = cdInv.getProjectile();
-		var cdH = cdInv.getRightHand();
-		log("[combat-diag] init " + role + " " + npc.getName()
-			+ " meleeRange=" + npc.getStats().getMelee().getRange()
-			+ " rangedRange=" + npc.getStats().getRanged().getRange()
-			+ " proj=" + ((cdP && !cdP.isEmpty()) ? String(cdP.getName()) : "empty")
-			+ " hand=" + ((cdH && !cdH.isEmpty()) ? String(cdH.getName()) : "empty"));
-	} catch (eCd) {}
+	catch (e6c) {}
 	// Spawn rule: no TACZ gun after gear allocation → melee-only.
 	try { LIB.enforceMeleeOnlyWithoutGun(npc); } catch (eMelee) {}
 	// Never inherit an inflated melee reach from the clone template.
 	try { LIB.soldierMeleeCap(npc); } catch (eMeleeCap) {}
 	st.equipStatus = eq;
 	LIB.npcSet(npc, st);
-	try { log("[lib] init " + role + " '" + st.faction + "' equip=" + eq + " name='" + npc.getName() + "' title='" + npc.getDisplay().getTitle() + "'"); } catch (e7) {}
 	return { npc: npc, world: world, cfg: cfg, st: st };
 };
 

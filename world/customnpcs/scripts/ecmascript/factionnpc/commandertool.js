@@ -55,7 +55,5 @@ function interact(event) {
 		// in this fork and invisible across containers; storeddata is
 		// backed by the entity's persistent NBT, shared everywhere.
 		try { player.getStoreddata().put("fnpcOpenGui", Number(Date.now())); } catch (e2) {}
-	} catch (e) {
-		try { log("[commandertool] interact failed: " + e); } catch (e2) {}
-	}
+	} catch (e) {}
 }

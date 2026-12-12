@@ -45,7 +45,7 @@ RC.AB = {
 RC.GB = { SAVE: 90, BACK: 91 };
 // custom deploy screen: one scroll list per category, all on one screen
 RC.DB = {
-	SCROLL_GUN: 65, SCROLL_HEAD: 66, SCROLL_CHEST: 67, SCROLL_LEGS: 68, SCROLL_BOOTS: 69,
+	SCROLL_GUN: 65, SCROLL_HEAD: 66, SCROLL_CHEST: 67, SCROLL_LEGS: 68, SCROLL_BOOTS: 69, SCROLL_AMMO: 70,
 	DEPLOY: 90, BACK: 91
 };
 RC.DF = { AMOUNT: 80, AMMO_AMT: 81, SKIN: 82 };
@@ -89,7 +89,6 @@ RC.spawnSoldier = function (world, st, spot, applyFn) {
 	try {
 		clone = world.spawnClone(spot.x, spot.y, spot.z, tab, name);
 	} catch (e) {
-		try { log("[raidcore] spawnClone failed tab=" + tab + " name=" + name + ": " + e); } catch (e2) {}
 		return null;
 	}
 	if (!clone) return null;
@@ -101,13 +100,9 @@ RC.spawnSoldier = function (world, st, spot, applyFn) {
 	// optional gear loadout applied BEFORE reset(): the template init then
 	// sees a loaded gun and leaves the custom loadout alone.
 	if (applyFn) {
-		try { applyFn(clone); } catch (ea) {
-			try { log("[raidcore] loadout apply failed: " + ea); } catch (ea2) {}
-		}
+		try { applyFn(clone); } catch (ea) {}
 	}
-	try { clone.reset(); } catch (e3) {
-		try { log("[raidcore] clone reset/init failed: " + e3); } catch (e4) {}
-	}
+	try { clone.reset(); } catch (e3) {}
 	return clone;
 };
 
@@ -133,7 +128,7 @@ RC.deployGuards = function (api, world, faction, anchor, batch, raidPoint, comma
 			}
 		}
 		gSel = {
-			faction: faction, gun: gCfgSaved.gun || null, ammo: null,
+			faction: faction, gun: gCfgSaved.gun || null, ammo: gCfgSaved.ammo || null,
 			ammoRounds: gCfgSaved.ammoRounds || 0, armor: gArmor
 		};
 	}
@@ -231,7 +226,8 @@ RC.followStateOf = function (list) {
 RC.scanPool = function (world, faction) {
 	var out = [];
 	var state = LIB.state(world);
-	var rooms = (state.armories && state.armories[faction]) || [];
+	// rooms partly outside the claim (lost chunks) are auto-trimmed first
+	var rooms = LIB.trimFactionRooms(world, faction, state);
 	for (var r = 0; r < rooms.length; r++) {
 		try {
 			var rworld = LIB.worldForRoom(world, rooms[r]);
@@ -431,7 +427,8 @@ RC.takeRoundsFromPool = function (e, take) {
 };
 
 // builds the per-clone gear applier for a custom deploy selection.
-// sel: {gun: gunId|null, ammo: itemName|null, ammoRounds: int>0|0,
+// sel: {gun: gunId|null, ammo: ammoKey|null (null = Matching/auto),
+//       ammoRounds: int>0|0,
 //       armor: {head, chest, legs, feet} itemName|"any"|null, faction}
 RC.allocateLoadout = function (pool, sel, state) {
 	return function (clone) {
@@ -623,7 +620,6 @@ RC.onRaidEvent = function (api, ev) {
 	if (spawned > 0) {
 		state.cooldown[defender] = Date.now();
 		LIB.saveState(world, state);
-		try { log("[raidcore] alarm: deployed " + spawned + " guards for " + defender + " (attacker " + (attacker || "?") + ")"); } catch (e) {}
 	}
 };
 
@@ -639,9 +635,7 @@ RC.pollRaids = function (api) {
 		if (list) {
 			for (var i = 0; i < list.size(); i++) {
 				var ev = list.get(i);
-				try { RC.onRaidEvent(api, ev); } catch (e) {
-					try { log("[raidcore] raid deploy error: " + e); } catch (e2) {}
-				}
+				try { RC.onRaidEvent(api, ev); } catch (e) {}
 				var t = Number(ev.time);
 				if (t > cursor) cursor = t;
 			}
@@ -672,10 +666,7 @@ function init(event) {
 				LIB.saveState(world, st);
 			}
 		}
-		log("[raidcore] init OK — faction NPC coordination active");
-	} catch (e) {
-		try { log("[raidcore] init failed: " + e); } catch (e2) {}
-	}
+	} catch (e) {}
 }
 
 // Commander-tool item requests (commandertool.js sets storeddata
@@ -716,9 +707,7 @@ function tick(event) {
 		var api = (event && event.API) ? event.API : LIB.api();
 		RC.pollRaids(api);
 		RC.checkPendingGuiOpens(api);
-	} catch (e) {
-		try { log("[raidcore] tick error: " + e); } catch (e2) {}
-	}
+	} catch (e) {}
 }
 
 function trigger(event) {
@@ -733,9 +722,7 @@ function trigger(event) {
 		}
 		RC.screens[String(player.getUUID())] = { screen: "main", faction: faction };
 		RC.showMain(player, faction);
-	} catch (e) {
-		try { log("[raidcore] trigger GUI failed: " + e); } catch (e2) {}
-	}
+	} catch (e) {}
 }
 
 // =====================================================================
@@ -762,7 +749,7 @@ RC.showMain = function (player, faction) {
 	try { rank = player.getFactionRank(); } catch (e) {}
 	var guards = LIB.countSoldiers(api, faction, "guard");
 	var raiders = LIB.countSoldiers(api, faction, "raider");
-	var rooms = (state.armories && state.armories[faction]) || [];
+	var rooms = LIB.trimFactionRooms(world, faction, state);
 	var cdLeft = 0;
 	try {
 		var last = state.cooldown[faction] || 0;
@@ -830,12 +817,13 @@ RC.showArmory = function (player, faction) {
 	RC.screens[uuid] = { screen: "armory", faction: faction };
 	var form = RC.armoryFormState(player);
 
-	var rooms = (state.armories && state.armories[faction]) || [];
+	// auto-trim rooms that lost claim chunks (persisted), then list them
+	var rooms = LIB.trimFactionRooms(world, faction, state);
 
 	var gui = api.createCustomGui(RC.GUI_ID_ARMORY, 440, 300, false, player);
 	gui.addLabel(1, "§6§lARMORY ROOMS — " + faction, 12, 36, 400, 16);
 	gui.addLabel(2, "§7Room box = two corners; EVERY chest inside is the gear pool.", 12, 54, 416, 14);
-	gui.addLabel(3, "§7The whole box must be inside your faction's claim.", 12, 70, 416, 14);
+	gui.addLabel(3, "§7New rooms must be fully in your claim; lost chunks auto-trim rooms.", 12, 70, 416, 14);
 	gui.addLabel(4, "§7Coordinates are remembered while you walk between corners.", 12, 86, 416, 14);
 
 	gui.addLabel(10, "§fCorner A:", 12, 108, 70, 14);
@@ -880,8 +868,11 @@ RC.showArmory = function (player, faction) {
 // widgets). Clicking an entry only updates local selection state + the
 // widget markers in place — no rebuild, no saving needed. At Deploy
 // time the picks are read back from the scroll widgets themselves
-// (RC.scrollPick, with the stored selection as fallback). Ammo is not
-// selectable: it always auto-matches the chosen gun at allocation.
+// (RC.scrollPick, with the stored selection as fallback). The ammo list
+// sits next to the gun list; its first entry, Matching (auto), is the
+// default — allocation then takes whatever ammo fits the chosen gun. A
+// specific ammo entry instead forces that ammo type (still compatibility-
+// checked against the gun at allocation).
 // Lists come from the live armory pool (valid rooms, rechecked).
 // =====================================================================
 RC.deployState = function (player, faction) {
@@ -890,12 +881,15 @@ RC.deployState = function (player, faction) {
 	if (!s || s.faction !== faction || !s.rowLists) {
 		s = {
 			faction: faction,
-			gun: null, ammoRounds: "", amount: "", skin: "",
+			gun: null, ammo: null, ammoRounds: "", amount: "", skin: "",
 			armor: { head: "any", chest: "any", legs: "any", feet: "any" },
-			rowLists: { gun: [], head: [], chest: [], legs: [], feet: [] }
+			rowLists: { gun: [], ammo: [], head: [], chest: [], legs: [], feet: [] }
 		};
 		RC.sel[uuid] = s;
 	}
+	// older in-memory state (pre-ammo-picker): default to Matching
+	if (s.ammo === undefined) s.ammo = null;
+	if (!s.rowLists.ammo) s.rowLists.ammo = [];
 	return s;
 };
 
@@ -908,8 +902,8 @@ RC.captureDeployFields = function (gui, sel) {
 RC.deploySummary = function (sel) {
 	var gunText = sel.gun ? RC.taczIndexName("Gun", sel.gun) : "Any";
 	var roundsShown = parseInt(sel.ammoRounds, 10);
-	var ammoText = "Auto-matching";
-	if (!isNaN(roundsShown) && roundsShown > 0) ammoText = roundsShown + " rds each (matching)";
+	var ammoText = sel.ammo ? RC.taczIndexName("Ammo", sel.ammo) : "Matching";
+	if (!isNaN(roundsShown) && roundsShown > 0) ammoText += " (" + roundsShown + " rds each)";
 	return "§7Gun: §f" + gunText + "   §7Ammo: §f" + ammoText;
 };
 
@@ -958,6 +952,7 @@ RC.scrollPick = function (gui, scrollId, rows, fallback) {
 
 RC.scrollCatOf = function (scrollId) {
 	if (scrollId === RC.DB.SCROLL_GUN) return "gun";
+	if (scrollId === RC.DB.SCROLL_AMMO) return "ammo";
 	if (scrollId === RC.DB.SCROLL_HEAD) return "head";
 	if (scrollId === RC.DB.SCROLL_CHEST) return "chest";
 	if (scrollId === RC.DB.SCROLL_LEGS) return "legs";
@@ -965,15 +960,21 @@ RC.scrollCatOf = function (scrollId) {
 	return null;
 };
 
-// builds all category row lists (gun + 4 armor slots) from the live pool
+// builds all category row lists (gun + ammo + 4 armor slots) from the live pool
 RC.buildRowLists = function (world, faction) {
 	var pool = RC.scanPool(world, faction);
 	var agg = RC.aggregatePool(pool);
-	var rowLists = { gun: [], head: [], chest: [], legs: [], feet: [] };
+	var rowLists = { gun: [], ammo: [], head: [], chest: [], legs: [], feet: [] };
 	var q;
 	rowLists.gun.push({ key: null, label: "Any gun (pool)" });
 	for (q = 0; q < agg.guns.length; q++) {
 		rowLists.gun.push({ key: agg.guns[q].key, label: agg.guns[q].label + " §7x" + agg.guns[q].stacks });
+	}
+	// ammo: Matching (auto) first — the default; key null = take whatever
+	// fits the chosen gun. Specific entries force that ammo type.
+	rowLists.ammo.push({ key: null, label: "Matching (auto)" });
+	for (q = 0; q < agg.ammo.length; q++) {
+		rowLists.ammo.push({ key: agg.ammo[q].key, label: agg.ammo[q].label + " §7x" + agg.ammo[q].rounds });
 	}
 	var slotKeys2 = ["head", "chest", "legs", "feet"];
 	for (var si = 0; si < slotKeys2.length; si++) {
@@ -1001,10 +1002,12 @@ RC.showDeploy = function (player, faction) {
 
 	var gui = api.createCustomGui(RC.GUI_ID_DEPLOY, 540, 344, false, player);
 
-	// ---- left column: Gun full width, armor pairs side by side ----
+	// ---- left column: Gun + Ammo side by side, armor pairs below ----
 	// (scrolls are tall so the slider thumb is easy to grab)
-	gui.addLabel(10, "§fGun:", 12, 8, 200, 14);
-	RC.addDeployScroll(gui, RC.DB.SCROLL_GUN, 12, 22, 236, 90, rowLists.gun, sel.gun);
+	gui.addLabel(10, "§fGun:", 12, 8, 114, 14);
+	gui.addLabel(15, "§fAmmo:", 134, 8, 114, 14);
+	RC.addDeployScroll(gui, RC.DB.SCROLL_GUN, 12, 22, 114, 90, rowLists.gun, sel.gun);
+	RC.addDeployScroll(gui, RC.DB.SCROLL_AMMO, 134, 22, 114, 90, rowLists.ammo, sel.ammo);
 	gui.addLabel(11, "§fHelmet:", 12, 118, 114, 14);
 	gui.addLabel(12, "§fChest:", 134, 118, 114, 14);
 	RC.addDeployScroll(gui, RC.DB.SCROLL_HEAD, 12, 132, 114, 90, rowLists.head, sel.armor.head);
@@ -1038,7 +1041,7 @@ RC.showDeploy = function (player, faction) {
 
 	gui.addLabel(43, "§7Click an entry in each list", 288, 256, 240, 14);
 	gui.addLabel(44, "§7to choose it (▶ = selected).", 288, 272, 240, 14);
-	gui.addLabel(45, "§7Ammo auto-matches the gun.", 288, 288, 240, 14);
+	gui.addLabel(45, "§7Ammo: Matching = auto-fit gun.", 288, 288, 240, 14);
 	gui.addLabel(46, "§7Blank ammo rounds = auto stacks.", 288, 304, 240, 14);
 
 	player.showCustomGui(gui);
@@ -1048,7 +1051,7 @@ RC.showDeploy = function (player, faction) {
 // GUI — configure guard screen (same layout/widgets as deploy screen).
 // The saved loadout (state.loadouts[faction].guardCfg) is applied to
 // every alarm-spawned guard at deploy time instead of the random pool
-// equip. Ammo always auto-matches the gun, like raider deploys.
+// equip. Ammo defaults to Matching (auto-fit the gun), like raider deploys.
 // =====================================================================
 RC.guardCfgState = function (player, faction) {
 	var uuid = String(player.getUUID());
@@ -1056,15 +1059,16 @@ RC.guardCfgState = function (player, faction) {
 	if (!s || s.faction !== faction || !s.rowLists) {
 		s = {
 			faction: faction,
-			gun: null, ammoRounds: "", skin: "",
+			gun: null, ammo: null, ammoRounds: "", skin: "",
 			armor: { head: "any", chest: "any", legs: "any", feet: "any" },
-			rowLists: { gun: [], head: [], chest: [], legs: [], feet: [] }
+			rowLists: { gun: [], ammo: [], head: [], chest: [], legs: [], feet: [] }
 		};
 		try {
 			var st = LIB.state(player.getWorld());
 			var saved = st.loadouts && st.loadouts[faction] && st.loadouts[faction].guardCfg;
 			if (saved) {
 				s.gun = saved.gun || null;
+				s.ammo = saved.ammo || null;
 				if (saved.ammoRounds) s.ammoRounds = String(saved.ammoRounds);
 				if (saved.skinUrl) s.skin = String(saved.skinUrl);
 				if (saved.armor) {
@@ -1077,6 +1081,9 @@ RC.guardCfgState = function (player, faction) {
 		} catch (e) {}
 		RC.gcfg[uuid] = s;
 	}
+	// older in-memory state (pre-ammo-picker): default to Matching
+	if (s.ammo === undefined) s.ammo = null;
+	if (!s.rowLists.ammo) s.rowLists.ammo = [];
 	return s;
 };
 
@@ -1096,9 +1103,11 @@ RC.showGuardCfg = function (player, faction) {
 
 	var gui = api.createCustomGui(RC.GUI_ID_GUARD_CFG, 540, 344, false, player);
 
-	// ---- left column: category lists stacked ----
-	gui.addLabel(10, "§fGun:", 12, 8, 200, 14);
-	RC.addDeployScroll(gui, RC.DB.SCROLL_GUN, 12, 22, 236, 90, rowLists.gun, sel.gun);
+	// ---- left column: Gun + Ammo side by side, armor pairs below ----
+	gui.addLabel(10, "§fGun:", 12, 8, 114, 14);
+	gui.addLabel(15, "§fAmmo:", 134, 8, 114, 14);
+	RC.addDeployScroll(gui, RC.DB.SCROLL_GUN, 12, 22, 114, 90, rowLists.gun, sel.gun);
+	RC.addDeployScroll(gui, RC.DB.SCROLL_AMMO, 134, 22, 114, 90, rowLists.ammo, sel.ammo);
 	gui.addLabel(11, "§fHelmet:", 12, 118, 114, 14);
 	gui.addLabel(12, "§fChest:", 134, 118, 114, 14);
 	RC.addDeployScroll(gui, RC.DB.SCROLL_HEAD, 12, 132, 114, 90, rowLists.head, sel.armor.head);
@@ -1129,7 +1138,7 @@ RC.showGuardCfg = function (player, faction) {
 
 	gui.addLabel(43, "§7Click an entry in each list", 288, 256, 240, 14);
 	gui.addLabel(44, "§7to choose it (▶ = selected).", 288, 272, 240, 14);
-	gui.addLabel(45, "§7Ammo auto-matches the gun.", 288, 288, 240, 14);
+	gui.addLabel(45, "§7Ammo: Matching = auto-fit gun.", 288, 288, 240, 14);
 	gui.addLabel(46, "§7Blank ammo rounds = auto stacks.", 288, 304, 240, 14);
 
 	player.showCustomGui(gui);
@@ -1225,9 +1234,10 @@ function customGuiButton(event) {
 				}
 				var rounds = parseInt(sel.ammoRounds, 10);
 				if (isNaN(rounds) || rounds < 0) rounds = 0;
-				// picks are read live from the five scroll widgets
+				// picks are read live from the six scroll widgets
 				// (stored selections are the fallback)
 				var pickGun = RC.scrollPick(gui, RC.DB.SCROLL_GUN, sel.rowLists.gun, sel.gun);
+				var pickAmmo = RC.scrollPick(gui, RC.DB.SCROLL_AMMO, sel.rowLists.ammo, sel.ammo);
 				var pickArmor = {
 					head: RC.scrollPick(gui, RC.DB.SCROLL_HEAD, sel.rowLists.head, sel.armor.head),
 					chest: RC.scrollPick(gui, RC.DB.SCROLL_CHEST, sel.rowLists.chest, sel.armor.chest),
@@ -1235,11 +1245,12 @@ function customGuiButton(event) {
 					feet: RC.scrollPick(gui, RC.DB.SCROLL_BOOTS, sel.rowLists.feet, sel.armor.feet)
 				};
 				sel.gun = pickGun;
+				sel.ammo = pickAmmo || null;
 				sel.armor = pickArmor;
 				var deploySel = {
 					faction: faction,
 					gun: pickGun || null,
-					ammo: null,   // ammo always auto-matches the gun
+					ammo: pickAmmo || null,   // null = Matching (auto-fit gun)
 					ammoRounds: rounds,
 					amount: amount,
 					skinUrl: (sel.skin && String(sel.skin).trim()) ? String(sel.skin).trim() : null,
@@ -1274,6 +1285,7 @@ function customGuiButton(event) {
 				if (!RC.requireCommander(player)) { RC.showMain(player, faction); return; }
 				// sync picks from the widgets before saving
 				gsel.gun = RC.scrollPick(gui, RC.DB.SCROLL_GUN, gsel.rowLists.gun, gsel.gun);
+				gsel.ammo = RC.scrollPick(gui, RC.DB.SCROLL_AMMO, gsel.rowLists.ammo, gsel.ammo);
 				gsel.armor.head = RC.scrollPick(gui, RC.DB.SCROLL_HEAD, gsel.rowLists.head, gsel.armor.head);
 				gsel.armor.chest = RC.scrollPick(gui, RC.DB.SCROLL_CHEST, gsel.rowLists.chest, gsel.armor.chest);
 				gsel.armor.legs = RC.scrollPick(gui, RC.DB.SCROLL_LEGS, gsel.rowLists.legs, gsel.armor.legs);
@@ -1285,6 +1297,7 @@ function customGuiButton(event) {
 				if (!stG.loadouts[faction]) stG.loadouts[faction] = {};
 				stG.loadouts[faction].guardCfg = {
 					gun: gsel.gun || null,
+					ammo: gsel.ammo || null,   // null = Matching (auto-fit gun)
 					armor: { head: gsel.armor.head, chest: gsel.armor.chest, legs: gsel.armor.legs, feet: gsel.armor.feet },
 					ammoRounds: roundsG,
 					skinUrl: (gsel.skin && String(gsel.skin).trim()) ? String(gsel.skin).trim() : null
@@ -1442,9 +1455,7 @@ function customGuiButton(event) {
 			return;
 		}
 
-	} catch (e) {
-		try { log("[raidcore] customGuiButton error: " + e); } catch (e2) {}
-	}
+	} catch (e) {}
 }
 
 function customGuiScroll(event) {
@@ -1473,6 +1484,7 @@ function customGuiScroll(event) {
 		if (!rows[sIdx]) return;
 		var picked = rows[sIdx].key;
 		if (cat === "gun") sel.gun = picked;
+		else if (cat === "ammo") sel.ammo = picked;
 		else sel.armor[cat] = picked;
 		// in-place refresh: marker on the clicked list + summary line
 		try {
@@ -1488,9 +1500,7 @@ function customGuiScroll(event) {
 			event.gui.addLabel(4, RC.deploySummaryArmor(sel), 288, 92, 240, 14);
 			event.gui.update();
 		} catch (e3) {}
-	} catch (e) {
-		try { log("[raidcore] customGuiScroll error: " + e); } catch (e2) {}
-	}
+	} catch (e) {}
 }
 
 function customGuiClosed(event) {

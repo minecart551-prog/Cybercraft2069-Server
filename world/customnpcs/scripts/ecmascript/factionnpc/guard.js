@@ -27,7 +27,6 @@ function target(event) {
 	try {
 		var st = LIB.npcGet(event.npc);
 		if (st && event.entity && LIB.isFriendlyToUs(event.entity, st.faction)) {
-			try { log("[guard] cancelling friendly target " + event.entity.getName() + " for " + event.npc.getName()); } catch (e2) {}
 			event.entity = null;
 		}
 	} catch (e) {}
@@ -48,15 +47,6 @@ function tick(event) {
 
 	var now = Date.now();
 
-	// one-time heartbeat so the console proves tick is alive for this guard
-	try {
-		var td0 = npc.getTempdata();
-		if (!td0.get("hbLogged")) {
-			td0.put("hbLogged", 1);
-			log("[guard] tick alive: '" + npc.getName() + "' faction='" + st.faction + "' equip=" + (st.equipStatus || "?"));
-		}
-	} catch (e0) {}
-
 	// hard-cap safety net (plan 3.5)
 	if (st.spawnedAt && now - st.spawnedAt > cfg.guardHardCapMinutes * 60000) {
 		LIB.recall(npc, st, world, cfg);
@@ -74,9 +64,7 @@ function tick(event) {
 		if (sd === null || sd === undefined) {
 			var at = now + Math.floor(Math.random() * 3000);       // stagger 0-3 s
 			try { td.put("standDownAt", at); } catch (e4) {}
-			try { log("[guard] " + npc.getName() + " stand-down scheduled (hostile=" + hostile + ", recentRaid=" + recentRaid + ")"); } catch (e4b) {}
 		} else if (now >= Number(sd)) {
-			try { log("[guard] " + npc.getName() + " standing down (recall)"); } catch (e4c) {}
 			LIB.recall(npc, st, world, cfg);
 			return;
 		}
@@ -107,11 +95,11 @@ function died(event) {
 	LIB.appendWornToDrops(event, event.npc);
 }
 
-// TEMP-DIAG + SAFETY NET: CNPC's melee path (doHurtTarget) is silent — no
+// SAFETY NET: CNPC's melee path (doHurtTarget) is silent — no
 // projectile and no shot sound — and does not read any ranged/projectile
 // stat. A clone template with an inflated melee "attack range" therefore
-// looks like silent long-range shooting. Log the real distance and refuse
-// any hit that is not actual melee reach.
+// looks like silent long-range shooting. Refuse any hit that is not
+// actual melee reach (the reach stat itself is capped in lib.js).
 function meleeAttack(event) {
 	try {
 		var npc = event.npc;
@@ -120,35 +108,6 @@ function meleeAttack(event) {
 		var tgt = event.target;
 		if (!tgt) return;
 		var d = npc.getPos().distanceTo(tgt.getPos());
-		try {
-			var td = npc.getTempdata();
-			var last = Number(td.get("meleeDiagAt") || 0);
-			if (Date.now() - last > 2000) {
-				td.put("meleeDiagAt", Date.now());
-				log("[combat-diag] melee " + st.role + " " + npc.getName() + " d=" + d.toFixed(2));
-			}
-		} catch (ed) {}
 		if (d > LIB.SOLDIER_MELEE_REACH + 2) event.setCanceled(true);
-	} catch (e) {}
-}
-
-// TEMP-DIAG: proves whether the real CustomNPCs projectile path ever fires.
-function rangedLaunched(event) {
-	try {
-		var npc = event.npc;
-		var st = LIB.npcGet(npc);
-		if (!st || (st.role !== "guard" && st.role !== "raider")) return;
-		var td = npc.getTempdata();
-		var last = Number(td.get("rangedDiagAt") || 0);
-		if (Date.now() - last <= 2000) return;
-		td.put("rangedDiagAt", Date.now());
-		var n = 0;
-		try { n = event.projectiles ? event.projectiles.length : 0; } catch (e2) {}
-		var ps = "empty";
-		try {
-			var p = npc.getInventory().getProjectile();
-			if (p && !p.isEmpty()) ps = String(p.getName());
-		} catch (e3) {}
-		log("[combat-diag] RANGED " + st.role + " " + npc.getName() + " damage=" + event.damage + " projectiles=" + n + " projSlot=" + ps);
 	} catch (e) {}
 }

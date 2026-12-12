@@ -83,23 +83,30 @@ No lib.js needed in the item container.
   (TACZ guns, matching ammo, armor — real items, durability kept). Run
   `/commandcontrol` → *Armory Rooms…* → stand at two opposite corners,
   *Use my position* for A and B, *Register Room*. The whole box must be
-  inside your claim (checked again on every equip/return). Corner
-  coordinates are remembered per player, so you can close the GUI, walk
-  to the other corner, and reopen without retyping.
+  inside your claim when registered (checked again on every
+  equip/return). If you later **lose claim chunks** overlapping a room,
+  the room is **auto-trimmed** to its still-claimed part (persisted; an
+  oddly-shaped remainder may become a few smaller rooms, and a fully
+  lost room is removed). Trimming is permanent — re-claiming does not
+  restore the cut-off part; re-register the area if you want it back.
+  Corner coordinates are remembered per player, so you can close the
+  GUI, walk to the other corner, and reopen without retyping.
 - **Deploy raiders:** stand in your own claim → *Deploy Raiders…* opens the
   custom deploy GUI:
   - **Raiders** field = how many to spawn (capped by free max-raider slots).
-  - All lists are on the one screen (**Gun**, **Helmet**, **Chest**, **Legs**,
-    **Boots** — cybersystem-style `addScroll` widgets) showing what's actually
-    in your armory rooms, with counts. Click an entry in each list to choose
-    it (▶ marks the selection; picks are read from the widgets at Deploy).
-    TACZ gun names are resolved server-side from their TACZ index lang keys
-    (e.g. "AK-47"), not raw item keys.
+  - All lists are on the one screen (**Gun**, **Ammo**, **Helmet**, **Chest**,
+    **Legs**, **Boots** — cybersystem-style `addScroll` widgets) showing what's
+    actually in your armory rooms, with counts. Click an entry in each list to
+    choose it (▶ marks the selection; picks are read from the widgets at
+    Deploy). TACZ gun names are resolved server-side from their TACZ index
+    lang keys (e.g. "AK-47"), not raw item keys.
   - Gun: a specific gun id, or *Any* (first gun in the pool).
   - Armor: *Any* (pool piece per slot, the default), a specific piece, or *None*.
-  - Ammo is **auto-matched to the gun** (no ammo list). **Ammo rounds each**
-    = total rounds per raider split from armory stacks; blank = up to 3
-    whole matching stacks (legacy).
+  - Ammo sits next to the Gun list: **Matching (auto)** is the default —
+    allocation takes whatever ammo fits the chosen gun. Pick a specific
+    ammo to force that type instead (still compatibility-checked against
+    the gun). **Ammo rounds each** = total rounds per raider split from
+    armory stacks; blank = up to 3 whole stacks (legacy).
   - **Skin URL** (optional): paste a skin image link; deployed raiders
     spawn wearing it (blank = template skin).
   - If the selected gun has fewer copies than requested, only that many
@@ -196,9 +203,11 @@ vice versa (allies excepted). Nothing else should retitle soldiers.
 
 - `/commandcontrol` says the script isn't enabled → §2 not done, or the
   forge tab has a script error (check its Console tab).
-- Soldiers spawn unarmed → no valid armory room, pool dry, or the room is
-  no longer fully inside your claim. The GUI counts show rooms; put TACZ
-  guns + matching ammo in the room chests. A soldier who ends spawn init
+- Soldiers spawn unarmed → no valid armory room, pool dry, or the room
+  lost so much claim that only a small part remains (partly-lost rooms
+  are auto-trimmed to their still-claimed part instead of being dropped
+  entirely). The GUI counts show rooms; put TACZ guns + matching ammo in
+  the room chests. A soldier who ends spawn init
   without a TACZ gun is **melee-only**: its ranged max-firing-range is set
   to 1 block (plus the projectile slot is cleared and real-gears disabled),
   so it cannot shoot from an empty hand.
