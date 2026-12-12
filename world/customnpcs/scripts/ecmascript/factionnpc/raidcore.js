@@ -32,7 +32,7 @@ RC.armoryForm = {};                      // uuid -> armory corner fields (surviv
 
 // button ids — main screen
 RC.B = {
-	DEPLOY_RAIDERS: 10, RECALL_RAIDERS: 11, CONFIGURE_GUARD: 12,
+	DEPLOY_RAIDERS: 10, RECALL_RAIDERS: 11, CONFIGURE_GUARD: 12, STOP_RAIDING: 13,
 	TARGET_HERE: 16, FOLLOW: 17, OPEN_ARMORY: 20
 };
 // armory screen: text fields + buttons
@@ -769,15 +769,16 @@ RC.showMain = function (player, faction) {
 	try { followOn = RC.followStateOf(RC.applicableRaiders(api, faction, player)); } catch (e2b) {}
 
 	gui.addButton(RC.B.DEPLOY_RAIDERS, "§aDeploy Raiders…", 12, 112, 200, 18);
-	gui.addButton(RC.B.TARGET_HERE, "§cOrder Raid: claim I'm standing in", 228, 112, 200, 18);
+	gui.addButton(RC.B.TARGET_HERE, "§5Raid here", 228, 112, 200, 18);
 	gui.addButton(RC.B.FOLLOW, "§bFollow me: " + (followOn ? "§aON" : "§cOFF"), 12, 136, 200, 18);
-	gui.addButton(RC.B.RECALL_RAIDERS, "§cRecall Raiders (to base)", 228, 136, 200, 18);
+	gui.addButton(RC.B.RECALL_RAIDERS, "§bRecall Raiders (to base)", 228, 136, 200, 18);
 	gui.addButton(RC.B.CONFIGURE_GUARD, "§6Configure Guard…", 12, 160, 200, 18);
-	gui.addButton(RC.B.OPEN_ARMORY, "§6Armory Rooms…", 228, 160, 200, 18);
+	gui.addButton(RC.B.STOP_RAIDING, "§5Stop raid", 228, 160, 200, 18);
+	gui.addButton(RC.B.OPEN_ARMORY, "§6Armory Rooms…", 12, 184, 416, 18);
 
-	gui.addLabel(5, "§7Deploy/target/recall need OWNER/LEADER/COMMANDER rank.", 12, 188, 416, 14);
-	gui.addLabel(6, "§7Your raiders follow YOUR orders. If a group's leader is", 12, 204, 416, 14);
-	gui.addLabel(7, "§7gone, its raiders obey the nearest commander instead.", 12, 220, 416, 14);
+	gui.addLabel(5, "§7Deploy/target/stop/recall need OWNER/LEADER/COMMANDER rank.", 12, 212, 416, 14);
+	gui.addLabel(6, "§7Your raiders follow YOUR orders. If a group's leader is", 12, 228, 416, 14);
+	gui.addLabel(7, "§7gone, its raiders obey the nearest commander instead.", 12, 244, 416, 14);
 
 	player.showCustomGui(gui);
 };
@@ -1383,7 +1384,7 @@ function customGuiButton(event) {
 			if (!RC.requireCommander(player)) { RC.showMain(player, faction); return; }
 			var tf = LIB.claimAt(world, Math.floor(px), Math.floor(py), Math.floor(pz));
 			if (!tf || String(tf) === faction) {
-				player.message("§cStand inside an enemy claim, then press Order Raid.");
+				player.message("§cStand inside an enemy claim, then press Raid here.");
 			} else if (RC.factionWealth(tf) <= 0) {
 				player.message("§c" + tf + " has no wealth power — not raidable.");
 			} else {
@@ -1445,6 +1446,36 @@ function customGuiButton(event) {
 				} catch (e9b) {}
 			}
 			player.message("§e" + nr + " raider(s) heading home — they despawn when they reach your claim.");
+			RC.showMain(player, faction);
+			return;
+		}
+
+		if (bid === RC.B.STOP_RAIDING) {
+			if (!RC.requireCommander(player)) { RC.showMain(player, faction); return; }
+			// Stop = cancel the raid order only: back to follow/hold mode
+			// (mining/stealing stops, no march home). Raiders already
+			// marching home (recall) are left alone, and any current
+			// combat target is kept — they stop mining, not fighting.
+			var appS = RC.applicableRaiders(api, faction, player);
+			var ns = 0;
+			for (var s5 = 0; s5 < appS.length; s5++) {
+				try {
+					var stS = appS[s5].st;
+					if (!stS || stS.mode !== "raid") continue;
+					stS.mode = "follow";
+					stS.target = null;
+					stS.raidSpot = null;
+					LIB.npcSet(appS[s5].npc, stS);
+					try { appS[s5].npc.getTempdata().remove("stealSince"); } catch (e9s) {}
+					try {
+						var aiS = appS[s5].npc.getAi();
+						if (aiS.getAnimation() !== 0) aiS.setAnimation(0);
+					} catch (e9a) {}
+					ns++;
+				} catch (e9b) {}
+			}
+			if (ns > 0) player.message("§aStopped raiding — " + ns + " raider(s) resume follow/hold.");
+			else player.message("§eNo raiders under your command are currently raiding.");
 			RC.showMain(player, faction);
 			return;
 		}
