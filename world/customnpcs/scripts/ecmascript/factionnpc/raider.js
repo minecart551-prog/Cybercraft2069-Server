@@ -6,11 +6,11 @@
  *   init  — title "[Faction] Raider", never-respawn, health/aggro from
  *           config, gear from the armory pool (same path as guards).
  *   tick  — ~1 Hz scan (throttled via LIB.scanDue):
- *             * raid timeout → instant recall (gear returns, despawn)
  *             * recall button → MARCH HOME: follows its leader back and
  *               only despawns (gear returns) once inside own-faction
  *               claim; fights en route, stops stealing, follow toggle
- *               overridden
+ *               overridden. No lifetime timeout — raiders stay until
+ *               killed or recalled home.
  *             * follow the group leader (the spawner) inside follow
  *               range (light per-tick follow between scans); if the
  *               leader is gone, the NEAREST commander-rank faction
@@ -23,7 +23,8 @@
  *             * SIMULATED RAIDING (no blocks are broken): when the
  *               commander ordered a target claim, the raider camps a spot
  *               inside it, DANCES, and every raidStealSeconds (config,
- *               default 2) siphons wealthPerBlock wealth power from the
+ *               default 2) siphons cfg.raidWealthPerBlock (read live
+ *               from config at steal time) from the
  *               defender via InteractionManager.applyNpcBreakPenalty —
  *               which also logs the raid event (guards alarm-deploy) and
  *               notifies the defender. Stops when the defender is broke.
@@ -46,11 +47,10 @@ function init(event) {
 	var r = LIB.soldierInit(event, "raider", "raiderHealth", "raiderAggroRange");
 	if (!r) return;
 	var st = r.st;
-	var cfg = r.cfg;
 	if (!st.mode) st.mode = "follow";
-	if (st.wealthPerBlock === undefined || st.wealthPerBlock === null) {
-		st.wealthPerBlock = cfg.raidWealthPerBlock;
-	}
+	// NOTE: steal amount is NOT stored per-NPC anymore — it is read live
+	// from LIB config (raidWealthPerBlock) at steal time, so config
+	// changes apply to raiders already deployed.
 	LIB.npcSet(r.npc, st);
 }
 
@@ -148,15 +148,10 @@ function tick(event) {
 
 	var now = Date.now();
 
-	// lifetime timeout: instant despawn wherever it is (unchanged)
-	if (st.spawnedAt && now - st.spawnedAt > cfg.raidTimeoutSeconds * 1000) {
-		LIB.recall(npc, st, world, cfg);
-		return;
-	}
-
 	// recall button: march home — despawn only once inside own claim.
 	// Falls through to combat + follow below (raid block requires
 	// mode "raid", so stealing stops immediately).
+	// (No lifetime timeout: raiders stay until killed or recalled home.)
 	if (st.mode === "recall" && LIB.atBase(npc, st)) {
 		LIB.recall(npc, st, world, cfg);
 		return;
@@ -198,19 +193,10 @@ function tick(event) {
 			var dTarget = LIB.dist3(npc.getX(), npc.getY(), npc.getZ(), st.target.x, st.target.y, st.target.z);
 			if (dSpot > 3.5 && dTarget > 16) {
 				fnpcAnim(npc, FNP_ANIM_NONE);
-				// stuck approaching the same spot? snap there after ~8 scans
-				var tries = 0;
-				try { tries = Number(npc.getTempdata().get("raidTries") || 0) + 1; npc.getTempdata().put("raidTries", tries); } catch (e4) {}
-				if (tries >= 8) {
-					try { npc.setPosition(spot.x, spot.y, spot.z); } catch (e4b) {}
-					try { npc.getTempdata().remove("raidTries"); } catch (e4c) {}
-				} else {
-					try { npc.navigateTo(spot.x, spot.y, spot.z, 2.2); } catch (e5) {}
-				}
+				try { npc.navigateTo(spot.x, spot.y, spot.z, 2.2); } catch (e5) {}
 				try { npc.getTempdata().remove("stealSince"); } catch (e6) {}
 				return;
 			}
-			try { npc.getTempdata().remove("raidTries"); } catch (e4d) {}
 			// in position: dance + steal on the configured interval
 			fnpcAnim(npc, FNP_ANIM_DANCE);
 			var intervalSec = (cfg.raidStealSeconds === undefined || cfg.raidStealSeconds === null)
@@ -225,9 +211,7 @@ function tick(event) {
 			if (now - Number(since) < intervalSec * 1000) return;
 
 			try {
-				var amount = (st.wealthPerBlock !== undefined && st.wealthPerBlock !== null)
-					? st.wealthPerBlock : cfg.raidWealthPerBlock;
-				LIB.applyRaid(world, st.target.x, st.target.y, st.target.z, st.faction, amount);
+				LIB.applyRaid(world, st.target.x, st.target.y, st.target.z, st.faction, cfg.raidWealthPerBlock);
 			} catch (e12) {
 				try { log("[raider] raid steal failed: " + e12); } catch (e13) {}
 			}
@@ -238,21 +222,14 @@ function tick(event) {
 		fnpcAnim(npc, FNP_ANIM_NONE);
 		if (st.raidSpot) { st.raidSpot = null; LIB.npcSet(npc, st); }
 		try { npc.getTempdata().remove("stealSince"); } catch (e15) {}
-		try { npc.getTempdata().remove("raidTries"); } catch (e15b) {}
 	}
 
-	// --- follow leader/fallback (scan pass: catch-up teleport if stranded) ---
+	// --- follow leader/fallback (scan pass; follow only, never teleport) ---
 	// recall march overrides the follow toggle so they always head home
 	fnpcAnim(npc, FNP_ANIM_NONE);
 	if (commander && (st.follow !== false || st.mode === "recall")) {
 		var d = LIB.distEnt(npc, commander);
-		if (d > 80) {
-			// stranded far behind (chunk/path failure): snap to commander
-			try { npc.setPosition(commander.getX(), commander.getY() + 1, commander.getZ()); }
-			catch (e16) {
-				try { npc.navigateTo(commander.getX(), commander.getY(), commander.getZ(), 4.0); } catch (e17) {}
-			}
-		} else if (d > cfg.soldierFollowRange * 0.5) {
+		if (d > cfg.soldierFollowRange * 0.5) {
 			try { npc.navigateTo(commander.getX(), commander.getY(), commander.getZ(), fnpcFollowSpeed(d)); } catch (e18) {}
 		} else if (d < cfg.soldierFollowRange * 0.4) {
 			try { if (npc.isNavigating()) npc.clearNavigation(); } catch (e19) {}

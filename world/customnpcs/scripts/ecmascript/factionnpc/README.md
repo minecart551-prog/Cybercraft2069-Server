@@ -100,8 +100,9 @@ attached file contents re-read, `init` re-runs.
 - **Raid:** walk into an enemy claim that has wealth power → *Order Raid:
   claim I'm standing in*. Your group's raiders camp inside the claim and
   **dance** — no blocks are actually broken; it's a simulated raid. Every
-  `raidStealSeconds` (default 2) each raider siphons its per-NPC wealth
-  value (`raidWealthPerBlock`, default 10) from the defender to your
+  `raidStealSeconds` (default 2) each raider siphons `raidWealthPerBlock`
+  (default 0.1, read live from config — changes apply to already-deployed
+  raiders) from the defender to your
   faction, notifies them, and logs a raid event (so their guards alarm).
   Stealing stops when the defender is out of wealth power. Order another
   claim (or recall) to redirect/stop them; *Follow me* resumes trailing.
@@ -125,8 +126,8 @@ attached file contents re-read, `init` re-runs.
 - **Recall Raiders = march home:** raiders set to recall follow their leader
   back and only despawn (gear returned to the armory) once they enter your
   faction's claim — they stop stealing but still fight en route. Already
-  being home = despawn on the next scan. (Raid *timeout* and guard recall
-  remain instant.)
+  being home = despawn on the next scan. Raiders have no lifetime
+  timeout — they stay until killed or recalled home.
 - GUI actions need **OWNER/LEADER/COMMANDER** rank; anyone in the faction
   can view counts.
 
@@ -140,15 +141,14 @@ under the `state` key; override any value in its `cfg` object (defaults in
 |---|---|---|
 | `guardSpawnDistance` | 32 | guard spawn search radius around a raid point |
 | `minChunksForFullRadius` | 3 | own claim chunks near a raid needed for full radius |
-| `maxGuards` / `maxRaiders` | 8 / 8 | alive caps per faction |
-| `guardsPerAlarm` | 4 | guards per automatic alarm deploy |
+| `maxGuards` / `maxRaiders` | 10 / 10 | alive caps per faction |
+| `guardsPerAlarm` | 1 | guards per automatic alarm deploy |
 | `raidersPerDeploy` | 4 | default in the custom deploy GUI's Raiders field |
-| `guardDeployCooldownSeconds` | 30 | per-faction alarm cooldown |
-| `raidWealthPerBlock` | 10 | wealth siphoned per steal tick, per raider (per-NPC overridable in state) |
+| `guardDeployCooldownSeconds` | 0 | per-faction alarm cooldown |
+| `raidWealthPerBlock` | 0.1 | wealth siphoned per steal tick, per raider (read live from config at steal time) |
 | `guardAggroRange` / `raiderAggroRange` | 24 / 16 | target acquisition ranges |
 | `guardLeashRange` | 40 | guards return home beyond this |
 | `soldierFollowRange` | 24 | raiders trail the commander within this |
-| `raidTimeoutSeconds` | 600 | raider squad lifetime |
 | `raidQuietMinutes` | 1 | no-raid window before guard stand-down |
 | `guardHardCapMinutes` | 5 | absolute guard lifetime safety net |
 | `guardStandDownRange` | 40 | enemy scan radius for stand-down |

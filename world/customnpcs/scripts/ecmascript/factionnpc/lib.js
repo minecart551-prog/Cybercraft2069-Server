@@ -20,17 +20,16 @@ var LIB = {};
 LIB.DEFAULT_CONFIG = {
 	guardSpawnDistance: 32,          // blocks from raid point (spawn search radius)
 	minChunksForFullRadius: 3,       // claim chunks needed near raid to keep full radius
-	maxGuards: 8,                    // per faction, alive at once
-	maxRaiders: 8,                   // per faction, alive at once
-	guardsPerAlarm: 4,               // guards spawned per alarm event
-	raidersPerDeploy: 4,             // raiders spawned per deploy click
-	guardDeployCooldownSeconds: 30,  // per-faction cooldown after an alarm deploy
-	raidWealthPerBlock: 10.0,        // default wealth transfer per NPC block break
+	maxGuards: 10,                    // per faction, alive at once
+	maxRaiders: 10,                   // per faction, alive at once
+	guardsPerAlarm: 1,               // guards spawned per alarm event
+	raidersPerDeploy: 4,             // default in the deploy GUI amount field
+	guardDeployCooldownSeconds: 0,   // per-faction cooldown after an alarm deploy
+	raidWealthPerBlock: 0.1,         // wealth siphoned per steal tick, per raider
 	guardAggroRange: 24,
 	raiderAggroRange: 16,
 	guardLeashRange: 40,
 	soldierFollowRange: 24,
-	raidTimeoutSeconds: 600,         // raider squad lifetime
 	raidQuietMinutes: 1,             // no-raid window required before guard stand-down
 	guardHardCapMinutes: 5,          // absolute guard lifetime cap (safety net)
 	guardStandDownRange: 40,         // enemy scan radius for stand-down

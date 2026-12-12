@@ -145,7 +145,6 @@ RC.deployGuards = function (api, world, faction, anchor, batch, raidPoint, comma
 			skinUrl: gCfgSaved ? (gCfgSaved.skinUrl || null) : null,
 			postHome: { x: spots[i].x, y: spots[i].y, z: spots[i].z },
 			commander: commander || null,
-			wealthPerBlock: cfg.raidWealthPerBlock,
 			spawnedAt: Date.now()
 		};
 		var gApply = gSel ? RC.allocateLoadout(gPool, gSel, gState) : null;
@@ -588,7 +587,6 @@ RC.deployRaidersCustom = function (api, world, faction, anchor, commander, sel) 
 			commander: commander, leader: commander, group: group, follow: true,
 			skinUrl: sel.skinUrl || null,
 			postHome: { x: spot.x, y: spot.y, z: spot.z },
-			wealthPerBlock: cfg.raidWealthPerBlock,
 			spawnedAt: Date.now()
 		};
 		var applyFn = RC.allocateLoadout(pool, sel, state);
