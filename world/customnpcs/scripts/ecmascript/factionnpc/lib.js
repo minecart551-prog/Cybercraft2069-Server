@@ -18,7 +18,7 @@ var LIB = {};
 // override any of these via its "cfg" object.
 // =====================================================================
 LIB.DEFAULT_CONFIG = {
-	guardSpawnDistance: 48,          // blocks from raid point (spawn search radius)
+	guardSpawnDistance: 80,          // blocks from raid point (spawn search radius)
 	minChunksForFullRadius: 3,       // claim chunks needed near raid to keep full radius
 	maxGuards: 10,                    // per faction, alive at once
 	maxRaiders: 10,                   // per faction, alive at once
@@ -26,8 +26,8 @@ LIB.DEFAULT_CONFIG = {
 	raidersPerDeploy: 4,             // default in the deploy GUI amount field
 	guardDeployCooldownSeconds: 0,   // per-faction cooldown after an alarm deploy
 	raidWealthPerBlock: 0.1,         // wealth siphoned per steal tick, per raider
-	guardAggroRange: 24,
-	raiderAggroRange: 16,
+	guardAggroRange: 100,
+	raiderAggroRange: 100,
 	guardLeashRange: 40,
 	soldierFollowRange: 24,
 	raidQuietMinutes: 1,             // no-raid window required before guard stand-down
@@ -318,9 +318,11 @@ LIB.cellWalkable = function (world, bx, bz, y) {
 // point — walls too tall to step over, deep holes, roofs and sealed
 // interiors (whose surface is the roof/floor far from ground level)
 // stay unreachable and are excluded.
-LIB.reachableCells = function (world, ax, ay, az) {
+LIB.reachableCells = function (world, ax, ay, az, bound, maxCells) {
 	var cells = {};
 	try {
+		bound = (bound === null || bound === undefined) ? 64 : bound;
+		maxCells = (maxCells === null || maxCells === undefined) ? 2500 : maxCells;
 		var startX = Math.floor(ax), startZ = Math.floor(az);
 		if (!LIB.chunkLoaded(world, startX, startZ)) return cells;
 		var startY = LIB.surfaceTopBlockY(world, startX, startZ, ay);
@@ -332,19 +334,22 @@ LIB.reachableCells = function (world, ax, ay, az) {
 		}
 		var queue = [[startX, startZ, startY]];
 		cells[startX + "," + startZ] = startY;
+		var rejected = {};
 		var dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 		var qi = 0;
-		while (qi < queue.length && queue.length < 2500) {
+		while (qi < queue.length && queue.length < maxCells) {
 			var cur = queue[qi++];
 			for (var d = 0; d < 4; d++) {
 				var nx = cur[0] + dirs[d][0], nz = cur[1] + dirs[d][1];
 				var key = nx + "," + nz;
-				if (cells.hasOwnProperty(key)) continue;
-				if (Math.abs(nx - startX) > 64 || Math.abs(nz - startZ) > 64) continue;
+				if (cells.hasOwnProperty(key) || rejected[key]) continue;
+				if (Math.abs(nx - startX) > bound || Math.abs(nz - startZ) > bound) continue;
 				if (!LIB.chunkLoaded(world, nx, nz)) continue;
 				var ny = LIB.columnTopNear(world, nx, nz, cur[2]);
-				if (ny === null) continue;
-				if (!LIB.cellWalkable(world, nx, nz, ny)) continue;
+				if (ny === null || !LIB.cellWalkable(world, nx, nz, ny)) {
+					rejected[key] = true;
+					continue;
+				}
 				cells[key] = ny;
 				queue.push([nx, nz, ny]);
 			}
@@ -355,33 +360,90 @@ LIB.reachableCells = function (world, ax, ay, az) {
 
 LIB._reachCache = null;   // {key, time, cells} — reused across alarm events at the same raid point
 
+// True when the raid point sits somewhere surface-walking can't
+// represent its level — sealed room (surface scan hits the ceiling),
+// underground base (surface far above), or no surface at all. There,
+// close same-level cells (LIB.localSpawnCells) take priority; on open
+// ground the far reachable-surface bands are used instead.
+LIB.isHardSpot = function (world, ax, ay, az) {
+	try {
+		var seedY = LIB.surfaceTopBlockY(world, Math.floor(ax), Math.floor(az), ay);
+		if (seedY === null || seedY === undefined) return true;
+		return Math.abs(seedY - (Math.floor(ay) - 1)) > 2;
+	} catch (e) { return true; }
+};
+
+// Same-level cells right next to the raid point (within ~6 blocks,
+// feet at the raid point's Y ±1): these cover spots surface-BFS cannot
+// represent — inside sealed rooms and on building ledges, faithfully at
+// the raider's level — so a raider can't hide in a hard-to-get area
+// without guards being able to spawn beside them. Returns cells sorted
+// by distance: {x, z, y(ground), d}.
+LIB.localSpawnCells = function (world, ax, ay, az, poolChunks) {
+	var out = [];
+	try {
+		var baseY = Math.floor(ay);
+		var feetOffsets = [0, -1, 1];
+		var seen = {};
+		for (var fi = 0; fi < feetOffsets.length; fi++) {
+			var groundY = baseY + feetOffsets[fi] - 1;
+			for (var dx = -6; dx <= 6; dx++) {
+				for (var dz = -6; dz <= 6; dz++) {
+					var x = Math.floor(ax) + dx, z = Math.floor(az) + dz;
+					var key = x + "," + z;
+					if (seen[key]) continue;
+					var d = Math.sqrt((x + 0.5 - ax) * (x + 0.5 - ax) + (z + 0.5 - az) * (z + 0.5 - az));
+					if (d < 1.5 || d > 6.5) continue;
+					if (poolChunks && !poolChunks[(x >> 4) + "," + (z >> 4)]) continue;
+					if (!LIB.chunkLoaded(world, x, z)) continue;
+					if (!LIB.cellWalkable(world, x, z, groundY)) continue;
+					seen[key] = true;
+					out.push({ x: x, z: z, y: groundY, d: d });
+				}
+			}
+		}
+		out.sort(function (p, q) { return p.d - q.d; });
+	} catch (e) {}
+	return out;
+};
+
 // Spawn-candidate preference: SAME-Y first (within ±2 of the raid
-// point's level), then distance. Tier 1 walks the distance bands
-// (>=75% of radius, min 24; then >=16; then >=8; then any) restricted
-// to same-Y cells; tier 2 repeats the bands over all cells. Guards
-// thus stay on the raider's level even if that means spawning closer,
-// and only leave that level when no same-level safe spot exists at all.
+// point's level), then FARTHEST distance. Within each tier the pick is
+// restricted to the farthest-available ring: candidates at >=85% of
+// the tier's maximum candidate distance (and at least ~75% of the
+// configured spawn radius), relaxing to >=70%, then >=50%, then all —
+// so on open ground guards spawn near the ring's outer edge, while a
+// small claim still yields spawns at its farthest reachable edge.
 LIB.spawnBand = function (cands, radius, ay) {
-	var mins = [Math.max(24, (radius || 32) * 0.75), 16, 8, 0];
-	var hasAy = (ay !== null && ay !== undefined);
-	var b, i, inBand;
-	if (hasAy) {
-		for (b = 0; b < mins.length; b++) {
-			inBand = [];
-			for (i = 0; i < cands.length; i++) {
-				if (cands[i].d >= mins[b] && Math.abs(cands[i].y - ay) <= 2) inBand.push(cands[i]);
+	function pickFarthest(list) {
+		var maxD = 0;
+		for (var i = 0; i < list.length; i++) {
+			if (list[i].d > maxD) maxD = list[i].d;
+		}
+		var steps = [
+			Math.max(Math.max(24, (radius || 32) * 0.75), maxD * 0.85),
+			Math.max(16, maxD * 0.7),
+			Math.max(8, maxD * 0.5),
+			0
+		];
+		for (var s = 0; s < steps.length; s++) {
+			var inBand = [];
+			for (var j = 0; j < list.length; j++) {
+				if (list[j].d >= steps[s]) inBand.push(list[j]);
 			}
 			if (inBand.length > 0) return inBand;
 		}
+		return list;
 	}
-	for (b = 0; b < mins.length; b++) {
-		inBand = [];
-		for (i = 0; i < cands.length; i++) {
-			if (cands[i].d >= mins[b]) inBand.push(cands[i]);
+	var hasAy = (ay !== null && ay !== undefined);
+	if (hasAy) {
+		var sameY = [];
+		for (var i2 = 0; i2 < cands.length; i2++) {
+			if (Math.abs(cands[i2].y - ay) <= 2) sameY.push(cands[i2]);
 		}
-		if (inBand.length > 0) return inBand;
+		if (sameY.length > 0) return pickFarthest(sameY);
 	}
-	return cands;
+	return pickFarthest(cands);
 };
 
 // =====================================================================
@@ -623,7 +685,27 @@ LIB.placeSoldierSpawns = function (world, faction, ax, ay, az, count, cfg, radiu
 		if (pool.length === 0) pool = [all[0]];
 	}
 
-	// Smarter placement first: only spawn on walkable surface cells that
+	// Local same-level spawns (guards beside the raider): used FIRST only
+	// for hard-to-reach raid points (sealed rooms / underground / ledges
+	// the surface BFS can't represent); on open ground the far
+	// reachable-surface bands below win, and locals are only a fallback.
+	var poolChunks0 = {};
+	for (var pi0 = 0; pi0 < pool.length; pi0++) poolChunks0[pool[pi0].c.x + "," + pool[pi0].c.z] = true;
+	var tryLocalSpawns = function () {
+		var locals = LIB.localSpawnCells(world, ax, ay, az, poolChunks0);
+		if (locals.length === 0) return false;
+		var nearN0 = Math.min(locals.length, 8);
+		while (out.length < count) {
+			var pick0 = locals[Math.floor(Math.random() * nearN0)];
+			out.push({ x: pick0.x + 0.5, y: pick0.y + 2, z: pick0.z + 0.5 });
+		}
+		return true;
+	};
+	try {
+		if (LIB.isHardSpot(world, ax, ay, az) && tryLocalSpawns()) return out;
+	} catch (e9a) {}
+
+	// Smarter placement: only spawn on walkable surface cells that
 	// are actually REACHABLE from the raid point (open ground a guard can
 	// walk from, not a sealed room / unreachable roof / pit). The BFS is
 	// cached per raid-point chunk for 20 s (raid events repeat every few
@@ -637,7 +719,11 @@ LIB.placeSoldierSpawns = function (world, faction, ax, ay, az, count, cfg, radiu
 		if (LIB._reachCache && LIB._reachCache.key === cacheKey && Date.now() - LIB._reachCache.time < 20000) {
 			cells = LIB._reachCache.cells;
 		} else {
-			cells = LIB.reachableCells(world, ax, ay, az);
+			// exploration budget scales with the spawn ring so far
+			// cells actually exist as candidates on open ground
+			var bfsBound = Math.max(64, radius + 16);
+			var bfsBudget = Math.min(20000, Math.max(2500, bfsBound * bfsBound * 2));
+			cells = LIB.reachableCells(world, ax, ay, az, bfsBound, bfsBudget);
 			LIB._reachCache = { key: cacheKey, time: Date.now(), cells: cells };
 		}
 		var cands = [];
@@ -662,6 +748,12 @@ LIB.placeSoldierSpawns = function (world, faction, ax, ay, az, count, cfg, radiu
 			return out;
 		}
 	} catch (e9) {}
+
+	// Reachable-surface bands found nothing usable — same-level local
+	// cells next (covers ledges/interiors the bands couldn't pick).
+	try {
+		if (tryLocalSpawns()) return out;
+	} catch (e9b) {}
 
 	var tries = 0;
 	while (out.length < count && tries < count * 8) {

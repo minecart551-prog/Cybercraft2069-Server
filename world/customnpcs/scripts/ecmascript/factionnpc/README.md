@@ -119,15 +119,17 @@ No lib.js needed in the item container.
   faction, notifies them, and logs a raid event (so their guards alarm).
   Stealing stops when the defender is out of wealth power. Order another
   claim (or recall) to redirect/stop them; *Follow me* resumes trailing.
-- **Guards:** spawn automatically ~48 blocks around any raid on your claim —
+- **Guards:** spawn automatically ~80 blocks around any raid on your claim —
   whether the raider is your enemy's NPC squad **or a player breaking blocks
   themselves** (up to `guardsPerAlarm`, capped at `maxGuards` alive, with a
   cooldown). Spawn spots are chosen from walkable surface cells actually
   reachable from the raid point (not sealed rooms, unreachable roofs, or
   pits), preferring spots at the raid point's level (±2 Y) and at a
-  distance (~`guardSpawnDistance`) — same-level spots win over farther
-  ones, and both preferences only relax when no such safe spot exists —
-  falling back to random claim surface when none is reachable.
+  distance (~`guardSpawnDistance`); when the raid point is in a
+  hard-to-reach spot (sealed room/underground, where surface cells
+  can't represent it), same-level cells right next to the raider are
+  used instead, falling back to random claim surface when none is
+  reachable.
   They also fight enemy raiders. They stand down (gear returns,
   then despawn) when no enemy is near and no raid happened recently.
   *Configure Guard* (main screen) saves a per-faction guard loadout — same
@@ -158,14 +160,14 @@ under the `state` key; override any value in its `cfg` object (defaults in
 
 | key | default | meaning |
 |---|---|---|
-| `guardSpawnDistance` | 48 | guard spawn search radius around a raid point |
+| `guardSpawnDistance` | 80 | guard spawn search radius around a raid point |
 | `minChunksForFullRadius` | 3 | own claim chunks near a raid needed for full radius |
 | `maxGuards` / `maxRaiders` | 10 / 10 | alive caps per faction |
 | `guardsPerAlarm` | 1 | guards per automatic alarm deploy |
 | `raidersPerDeploy` | 4 | default in the custom deploy GUI's Raiders field |
 | `guardDeployCooldownSeconds` | 0 | per-faction alarm cooldown |
 | `raidWealthPerBlock` | 0.1 | wealth siphoned per steal tick, per raider (read live from config at steal time) |
-| `guardAggroRange` / `raiderAggroRange` | 24 / 16 | target acquisition ranges |
+| `guardAggroRange` / `raiderAggroRange` | 100 / 100 | target acquisition ranges |
 | `guardLeashRange` | 40 | guards return home beyond this |
 | `soldierFollowRange` | 24 | raiders trail the commander within this |
 | `raidQuietMinutes` | 1 | no-raid window before guard stand-down |
