@@ -25,7 +25,7 @@ LIB.DEFAULT_CONFIG = {
 	guardsPerAlarm: 1,               // guards spawned per alarm event
 	raidersPerDeploy: 4,             // default in the deploy GUI amount field
 	guardDeployCooldownSeconds: 0,   // per-faction cooldown after an alarm deploy
-	raidWealthPerBlock: 0.1,         // wealth siphoned per steal tick, per raider
+	raidWealthPerBlock: 0.5,         // wealth siphoned per steal tick, per raider
 	guardAggroRange: 100,
 	raiderAggroRange: 100,
 	guardLeashRange: 40,
@@ -38,9 +38,9 @@ LIB.DEFAULT_CONFIG = {
 	armoryMaxVolume: 4096,           // blocks^3 cap for a registered room box
 	raidStealSeconds: 2,             // seconds between simulated wealth steals while raiding
 	mineSeconds: 2,                  // legacy alias for raidStealSeconds
-	guardCloneTab: 1,                // clone tab of the Guard  template
+	guardCloneTab: 5,                // clone tab of the Guard  template
 	guardCloneName: "Guard",
-	raiderCloneTab: 1,               // clone tab of the Raider template
+	raiderCloneTab: 5,               // clone tab of the Raider template
 	raiderCloneName: "Raider"
 };
 
