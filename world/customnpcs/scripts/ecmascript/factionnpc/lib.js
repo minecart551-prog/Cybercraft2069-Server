@@ -31,7 +31,7 @@ LIB.DEFAULT_CONFIG = {
 	guardLeashRange: 40,
 	soldierFollowRange: 24,
 	raidQuietMinutes: 1,             // no-raid window required before guard stand-down
-	guardHardCapMinutes: 5,          // absolute guard lifetime cap (safety net)
+	guardHardCapMinutes: 3,          // absolute guard lifetime cap (safety net)
 	guardStandDownRange: 40,         // enemy scan radius for stand-down
 	guardHealth: 20,
 	raiderHealth: 20,
@@ -513,12 +513,16 @@ LIB.countSoldiers = function (api, faction, role) {
 // Combat — ONE shared acquire path for guards AND raiders (symmetric):
 // hostile players (relation) + enemy soldiers (title) in range.
 // =====================================================================
-LIB.acquireTargets = function (npc, myFaction, range) {
+LIB.acquireTargets = function (npc, myFaction, range, soldierRange, playerRange) {
 	var world = npc.getWorld();
+	if (soldierRange === undefined || soldierRange === null) soldierRange = range;
+	if (playerRange === undefined || playerRange === null) playerRange = range;
 	var best = null, bestD = range, i, e, d;
 
 	var players = null;
-	try { players = world.getNearbyEntities(npc.getPos(), range, 1); } catch (err) {}  // 1 = players
+	if (playerRange > 0) {
+		try { players = world.getNearbyEntities(npc.getPos(), playerRange, 1); } catch (err) {}  // 1 = players
+	}
 	if (players) {
 		for (i = 0; i < players.length; i++) {
 			e = players[i];
@@ -533,7 +537,9 @@ LIB.acquireTargets = function (npc, myFaction, range) {
 	}
 
 	var npcs = null;
-	try { npcs = world.getNearbyEntities(npc.getPos(), range, 2); } catch (err2) {}
+	if (soldierRange > 0) {
+		try { npcs = world.getNearbyEntities(npc.getPos(), soldierRange, 2); } catch (err2) {}
+	}
 	if (npcs) {
 		for (i = 0; i < npcs.length; i++) {
 			e = npcs[i];
@@ -933,7 +939,6 @@ LIB.worldForRoom = function (fallbackWorld, room) {
 // EQUIP — pull gun + matching ammo + armor from the faction's armory
 // rooms on spawn. Real ItemStacks (durability preserved). Called from
 // defender/soldier init. Mutates st (sets st.equipped).
-// =====================================================================
 LIB.equip = function (npc, st, world, cfg) {
 	st.equipped = true;
 	// TACZ real-gears mode: NPC fires the held gun like a player and pulls
@@ -1282,6 +1287,36 @@ LIB.atBase = function (npc, st) {
 	} catch (e) { return false; }
 };
 
+// Spawn-loadout rule: a soldier who finishes init without a real TACZ gun
+// in hand is melee-only. The decisive cap is the NPC's ranged
+// "max firing range" set to 1 block (the ranged goal only fires when the
+// target is within range²), so it cannot shoot across the battlefield on
+// any CustomNPCs build. The projectile slot is also cleared and real-gears
+// turned off as belt-and-braces. Soldiers spawned WITH a TACZ gun keep
+// real-gears shooting and their normal range.
+LIB.enforceMeleeOnlyWithoutGun = function (npc) {
+	var inv = null;
+	try { inv = npc.getInventory(); } catch (e0) {}
+	if (!inv) return false;
+	var hasGun = false;
+	try { hasGun = LIB.isGun(inv.getRightHand()); } catch (eGun) {}
+	if (hasGun) return false;
+	try { npc.getStats().getRanged().setRange(1); } catch (eRange) {}
+	try { inv.setProjectile(null); } catch (eProj) {}
+	try { npc.useRealGears(false); } catch (eRG) {}
+	return true;
+};
+
+// Melee reach cap. A Guard/Raider clone can carry a huge melee "attack
+// range" in its template; CNPC then lands melee hits from far away with no
+// projectile, no shot sound, and no relation to any ranged stat. That is
+// the "silent long-range shooting" symptom. Cap the stat and hard-stop any
+// stray long melee hit in the meleeAttack handler.
+LIB.SOLDIER_MELEE_REACH = 3;                 // blocks (CNPC squares it)
+LIB.soldierMeleeCap = function (npc) {
+	try { npc.getStats().getMelee().setRange(LIB.SOLDIER_MELEE_REACH); } catch (e1) {}
+};
+
 // =====================================================================
 // SOLDIER INIT (shared by guard.js + raider.js) — the clone's init
 // fires from reset() right after raidcore writes its state, so state is
@@ -1326,6 +1361,21 @@ LIB.soldierInit = function (event, role, healthCfgKey, aggroCfgKey) {
 	try { log("[lib] init entered: role=" + role + " faction='" + st.faction + "'"); } catch (e6b) {}
 	try { eq = LIB.equip(npc, st, world, cfg); }
 	catch (e6c) { try { log("[lib] equip THREW for " + role + ": " + e6c); } catch (e6d) {} }
+	// TEMP-DIAG: the template's original combat profile (before our caps).
+	try {
+		var cdInv = npc.getInventory();
+		var cdP = cdInv.getProjectile();
+		var cdH = cdInv.getRightHand();
+		log("[combat-diag] init " + role + " " + npc.getName()
+			+ " meleeRange=" + npc.getStats().getMelee().getRange()
+			+ " rangedRange=" + npc.getStats().getRanged().getRange()
+			+ " proj=" + ((cdP && !cdP.isEmpty()) ? String(cdP.getName()) : "empty")
+			+ " hand=" + ((cdH && !cdH.isEmpty()) ? String(cdH.getName()) : "empty"));
+	} catch (eCd) {}
+	// Spawn rule: no TACZ gun after gear allocation → melee-only.
+	try { LIB.enforceMeleeOnlyWithoutGun(npc); } catch (eMelee) {}
+	// Never inherit an inflated melee reach from the clone template.
+	try { LIB.soldierMeleeCap(npc); } catch (eMeleeCap) {}
 	st.equipStatus = eq;
 	LIB.npcSet(npc, st);
 	try { log("[lib] init " + role + " '" + st.faction + "' equip=" + eq + " name='" + npc.getName() + "' title='" + npc.getDisplay().getTitle() + "'"); } catch (e7) {}

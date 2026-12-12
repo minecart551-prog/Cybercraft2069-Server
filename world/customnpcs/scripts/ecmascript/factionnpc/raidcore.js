@@ -580,11 +580,16 @@ RC.deployRaidersCustom = function (api, world, faction, anchor, commander, sel) 
 	}
 	var spot = { x: Math.floor(anchor.x) + 0.5, y: Math.floor(anchor.y) + 1, z: Math.floor(anchor.z) + 0.5 };
 	var group = "g" + Date.now() + "-" + String(commander.uuid).substring(0, 8);
+	// squad roles: first half are attackers (proactive guard-fighters),
+	// the rest miners (dance/steal, retaliate only). Attacker deaths
+	// promote the nearest miner (see raider.js died()).
+	var numAttackers = Math.floor(nSpawn / 2);
 	var spawned = 0;
 	for (var i = 0; i < nSpawn; i++) {
 		var st = {
 			faction: faction, role: "raider", mode: "follow",
 			commander: commander, leader: commander, group: group, follow: true,
+			squadRole: (i < numAttackers) ? "attacker" : "miner",
 			skinUrl: sel.skinUrl || null,
 			postHome: { x: spot.x, y: spot.y, z: spot.z },
 			spawnedAt: Date.now()
@@ -673,10 +678,44 @@ function init(event) {
 	}
 }
 
+// Commander-tool item requests (commandertool.js sets storeddata
+// "fnpcOpenGui" timestamp on right-click; opening directly inside the
+// item-use flow leaves button clicks dead, so the GUI is opened here on
+// the forge tick instead — same clean context as /commandcontrol).
+RC.checkPendingGuiOpens = function (api) {
+	var worlds = null;
+	try { worlds = api.getIWorlds(); } catch (e) { return; }
+	if (!worlds) return;
+	for (var w = 0; w < worlds.length; w++) {
+		var players = null;
+		try { players = worlds[w].getAllPlayers(); } catch (e2) { continue; }
+		if (!players) continue;
+		for (var i = 0; i < players.length; i++) {
+			var p = players[i];
+			try {
+				var sd = p.getStoreddata();
+				if (!sd) continue;
+				var ts = sd.get("fnpcOpenGui");
+				if (!ts) continue;
+				sd.remove("fnpcOpenGui");
+				if (Date.now() - Number(ts) > 10000) continue;   // stale (e.g. set before a disconnect)
+				var faction = rcPlayerFaction(p);
+				if (!faction) {
+					p.message("§cYou must be in a faction to use command control.");
+					continue;
+				}
+				RC.screens[String(p.getUUID())] = { screen: "main", faction: faction };
+				RC.showMain(p, faction);
+			} catch (e3) {}
+		}
+	}
+};
+
 function tick(event) {
 	try {
 		var api = (event && event.API) ? event.API : LIB.api();
 		RC.pollRaids(api);
+		RC.checkPendingGuiOpens(api);
 	} catch (e) {
 		try { log("[raidcore] tick error: " + e); } catch (e2) {}
 	}
@@ -1388,6 +1427,7 @@ function customGuiButton(event) {
 					stR.target = null;
 					stR.raidSpot = null;
 					LIB.npcSet(appR[r5].npc, stR);
+					try { appR[r5].npc.setAttackTarget(null); } catch (e9c) {}
 					nr++;
 				} catch (e9b) {}
 			}

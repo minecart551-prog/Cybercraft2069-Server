@@ -66,7 +66,9 @@ attached file contents re-read, `init` re-runs.
 
 `commandertool.js` turns any item into a Command Control tool:
 right-clicking it opens the exact same GUI as `/commandcontrol`
-(it fires trigger 777001 into raidcore).
+(it flags raidcore, which opens the GUI on its next tick — opening it
+directly during item use would leave the buttons dead). The script
+also sets the item's texture to `minedevice:phone`.
 
 1. Script any item with the Scripter tool (`/noppes script` on the item):
    ECMAScript, Enabled, attach `factionnpc/commandertool.js`.
@@ -108,7 +110,13 @@ No lib.js needed in the item container.
   **your** group (plus groups whose leader is gone — offline, dead, left
   the faction, or demoted: those adopt the nearest commander-rank faction
   member in their dimension as fallback leader). Raiders follow/obey that
-  resolved leader the same way. *Follow me: OFF* = raiders hold position
+  resolved leader the same way. Each group is split half **attackers** /
+  half **miners**: attackers engage guards proactively at full range and
+  siphon wealth like miners whenever no threat is in range; miners only
+  siphon wealth and fight back only when shot — soldiers *and* hostile
+  players are retaliation-only. When an attacker dies, the
+  nearest miner in the group is promoted to attacker. *Follow me: OFF* =
+  raiders hold position
   (no trailing/teleport-catchup) but still fight and raid when ordered.
 - **Raid:** walk into an enemy claim that has wealth power → *Order Raid:
   claim I'm standing in*. Your group's raiders camp inside the claim and
@@ -146,7 +154,8 @@ No lib.js needed in the item container.
   drop normally; soldiers never loot players.
 - **Recall Raiders = march home:** raiders set to recall follow their leader
   back and only despawn (gear returned to the armory) once they enter your
-  faction's claim — they stop stealing but still fight en route. Already
+  faction's claim — they stop stealing and stop fighting (targets
+  cleared, retaliation off), just following their leader home. Already
   being home = despawn on the next scan. Raiders have no lifetime
   timeout — they stay until killed or recalled home.
 - GUI actions need **OWNER/LEADER/COMMANDER** rank; anyone in the faction
@@ -171,7 +180,7 @@ under the `state` key; override any value in its `cfg` object (defaults in
 | `guardLeashRange` | 40 | guards return home beyond this |
 | `soldierFollowRange` | 24 | raiders trail the commander within this |
 | `raidQuietMinutes` | 1 | no-raid window before guard stand-down |
-| `guardHardCapMinutes` | 5 | absolute guard lifetime safety net |
+| `guardHardCapMinutes` | 3 | absolute guard lifetime safety net |
 | `guardStandDownRange` | 40 | enemy scan radius for stand-down |
 | `guardHealth` / `raiderHealth` | 20 / 20 | |
 | `armoryMaxVolume` | 4096 | blocks³ cap per room box |
@@ -189,7 +198,18 @@ vice versa (allies excepted). Nothing else should retitle soldiers.
   forge tab has a script error (check its Console tab).
 - Soldiers spawn unarmed → no valid armory room, pool dry, or the room is
   no longer fully inside your claim. The GUI counts show rooms; put TACZ
-  guns + matching ammo in the room chests.
+  guns + matching ammo in the room chests. A soldier who ends spawn init
+  without a TACZ gun is **melee-only**: its ranged max-firing-range is set
+  to 1 block (plus the projectile slot is cleared and real-gears disabled),
+  so it cannot shoot from an empty hand.
+- Soldiers appear to "shoot" silently from long range while empty-handed →
+  that is CNPC's **melee** path, not ranged. Old clone templates can carry
+  a huge melee Attack Range, and CNPC melee does no projectile and plays no
+  shot sound, so ranged/projectile stats have no effect on it. The script
+  caps melee reach at 3 blocks on spawn and on every scan, and the
+  `meleeAttack` handler cancels any hit that still lands farther away.
+  Existing deployments are corrected on their next ~1 s scan; no respawn
+  or restart is needed.
 - Guards never spawn → check the defender has own claim chunks near the
   raid point and they're loaded (someone is raiding there, so they are),
   and that the defender isn't on alarm cooldown. Both player breaks and

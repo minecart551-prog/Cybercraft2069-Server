@@ -3,10 +3,15 @@
  *
  * Attach to a scripted item (Scripter tool on the item: ECMAScript,
  * enabled, attached file "factionnpc/commandertool.js"). Right-clicking
- * the item fires the SAME trigger the /commandcontrol command fires
- * (777001) into the forge script (raidcore.js), which opens the
- * commander GUI for the clicking player — identical behavior to typing
- * the command, including the faction/rank checks in raidcore.
+ * the item asks raidcore (forge script) to open the commander GUI for
+ * the clicking player — the same screen /commandcontrol opens.
+ *
+ * Implementation note: the GUI is NOT opened directly from interact.
+ * Opening a container GUI during the item-use flow leaves the
+ * server-side container menu clobbered by the time buttons are clicked
+ * (clicks silently fail the dispatch gate), so instead this script only
+ * leaves a pending flag on the player; raidcore's tick picks it up
+ * (<= ~1s later) and opens the GUI from a clean context.
  *
  * Texture: the script sets the item's texture to "minedevice:phone"
  * (event.item.setTexture) on init and on each use; it persists in the
@@ -45,11 +50,11 @@ function interact(event) {
 			return;
 		}
 
-		var EH = Java.type("noppes.npcs.EventHooks");
-		var api = Java.type("noppes.npcs.api.NpcAPI").Instance();
-		var ipos = api.getIPos(player.getX(), player.getY(), player.getZ());
-		var args = Java.to([player.getName()], "java.lang.Object[]");
-		EH.onScriptTriggerEvent(777001, player.getWorld(), ipos, player, args);
+		// deferred open: raidcore tick consumes this flag (<= ~1s).
+		// Storeddata (not tempdata!) — tempdata is per-wrapper-instance
+		// in this fork and invisible across containers; storeddata is
+		// backed by the entity's persistent NBT, shared everywhere.
+		try { player.getStoreddata().put("fnpcOpenGui", Number(Date.now())); } catch (e2) {}
 	} catch (e) {
 		try { log("[commandertool] interact failed: " + e); } catch (e2) {}
 	}

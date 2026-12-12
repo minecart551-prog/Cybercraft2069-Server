@@ -41,6 +41,11 @@ function tick(event) {
 	if (!st || st.role !== "guard") return;
 	if (!LIB.scanDue(npc, st)) return;
 
+	// init only runs on spawn/reset; re-assert the combat profile here so
+	// already-deployed guards also stop long-range silent melee shots.
+	try { LIB.enforceMeleeOnlyWithoutGun(npc); } catch (eGun) {}
+	try { LIB.soldierMeleeCap(npc); } catch (eMeleeCap) {}
+
 	var now = Date.now();
 
 	// one-time heartbeat so the console proves tick is alive for this guard
@@ -100,4 +105,50 @@ function died(event) {
 	var st = LIB.npcGet(event.npc);
 	if (st && LIB.trySoldierLootTransfer(event, event.npc, st)) return;
 	LIB.appendWornToDrops(event, event.npc);
+}
+
+// TEMP-DIAG + SAFETY NET: CNPC's melee path (doHurtTarget) is silent — no
+// projectile and no shot sound — and does not read any ranged/projectile
+// stat. A clone template with an inflated melee "attack range" therefore
+// looks like silent long-range shooting. Log the real distance and refuse
+// any hit that is not actual melee reach.
+function meleeAttack(event) {
+	try {
+		var npc = event.npc;
+		var st = LIB.npcGet(npc);
+		if (!st || (st.role !== "guard" && st.role !== "raider")) return;
+		var tgt = event.target;
+		if (!tgt) return;
+		var d = npc.getPos().distanceTo(tgt.getPos());
+		try {
+			var td = npc.getTempdata();
+			var last = Number(td.get("meleeDiagAt") || 0);
+			if (Date.now() - last > 2000) {
+				td.put("meleeDiagAt", Date.now());
+				log("[combat-diag] melee " + st.role + " " + npc.getName() + " d=" + d.toFixed(2));
+			}
+		} catch (ed) {}
+		if (d > LIB.SOLDIER_MELEE_REACH + 2) event.setCanceled(true);
+	} catch (e) {}
+}
+
+// TEMP-DIAG: proves whether the real CustomNPCs projectile path ever fires.
+function rangedLaunched(event) {
+	try {
+		var npc = event.npc;
+		var st = LIB.npcGet(npc);
+		if (!st || (st.role !== "guard" && st.role !== "raider")) return;
+		var td = npc.getTempdata();
+		var last = Number(td.get("rangedDiagAt") || 0);
+		if (Date.now() - last <= 2000) return;
+		td.put("rangedDiagAt", Date.now());
+		var n = 0;
+		try { n = event.projectiles ? event.projectiles.length : 0; } catch (e2) {}
+		var ps = "empty";
+		try {
+			var p = npc.getInventory().getProjectile();
+			if (p && !p.isEmpty()) ps = String(p.getName());
+		} catch (e3) {}
+		log("[combat-diag] RANGED " + st.role + " " + npc.getName() + " damage=" + event.damage + " projectiles=" + n + " projSlot=" + ps);
+	} catch (e) {}
 }
