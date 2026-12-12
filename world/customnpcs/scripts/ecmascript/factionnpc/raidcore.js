@@ -769,11 +769,11 @@ RC.showMain = function (player, faction) {
 	try { followOn = RC.followStateOf(RC.applicableRaiders(api, faction, player)); } catch (e2b) {}
 
 	gui.addButton(RC.B.DEPLOY_RAIDERS, "§aDeploy Raiders…", 12, 112, 200, 18);
-	gui.addButton(RC.B.TARGET_HERE, "§5Raid here", 228, 112, 200, 18);
+	gui.addButton(RC.B.TARGET_HERE, "§dRaid here", 228, 112, 200, 18);
 	gui.addButton(RC.B.FOLLOW, "§bFollow me: " + (followOn ? "§aON" : "§cOFF"), 12, 136, 200, 18);
-	gui.addButton(RC.B.RECALL_RAIDERS, "§bRecall Raiders (to base)", 228, 136, 200, 18);
+	gui.addButton(RC.B.STOP_RAIDING, "§dStop raid", 228, 136, 200, 18);
 	gui.addButton(RC.B.CONFIGURE_GUARD, "§6Configure Guard…", 12, 160, 200, 18);
-	gui.addButton(RC.B.STOP_RAIDING, "§5Stop raid", 228, 160, 200, 18);
+	gui.addButton(RC.B.RECALL_RAIDERS, "§bRecall Raiders (to base)", 228, 160, 200, 18);
 	gui.addButton(RC.B.OPEN_ARMORY, "§6Armory Rooms…", 12, 184, 416, 18);
 
 	gui.addLabel(5, "§7Deploy/target/stop/recall need OWNER/LEADER/COMMANDER rank.", 12, 212, 416, 14);
