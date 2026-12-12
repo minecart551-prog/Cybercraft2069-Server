@@ -85,6 +85,8 @@ attached file contents re-read, `init` re-runs.
   - Ammo is **auto-matched to the gun** (no ammo list). **Ammo rounds each**
     = total rounds per raider split from armory stacks; blank = up to 3
     whole matching stacks (legacy).
+  - **Skin URL** (optional): paste a skin image link; deployed raiders
+    spawn wearing it (blank = template skin).
   - If the selected gun has fewer copies than requested, only that many
     raiders deploy. Gear is taken from the chests at deploy; stacks are
     split for ammo (leftovers stay in the chest).
@@ -109,7 +111,11 @@ attached file contents re-read, `init` re-runs.
   cooldown). They also fight enemy raiders. They stand down (gear returns,
   then despawn) when no enemy is near and no raid happened recently.
   *Configure Guard* (main screen) saves a per-faction guard loadout — same
-  listpicking as raider deploy — applied to every alarm-spawned guard.
+  listpicking as raider deploy — applied to every alarm-spawned guard,
+  including its optional Skin URL field.
+  Missing picks fall back automatically: unavailable configured gun →
+  any gun (preferring one with enough compatible ammo, else any gun);
+  unavailable armor piece → any piece for that slot.
 - **Death:** gear drops where the soldier died — pick it up and restock the
   armory by hand. Kills free the roster slot immediately (roster = live scan).
   **Exception:** if an *enemy soldier* lands the kill, the victim's gear
@@ -151,10 +157,10 @@ under the `state` key; override any value in its `cfg` object (defaults in
 | `raidStealSeconds` | 2 | seconds between simulated wealth steals while raiding (`mineSeconds` kept as alias) |
 | `guardCloneTab/Name`, `raiderCloneTab/Name` | 0 / `Guard`, `Raider` | template location |
 
-Soldier identity is the CustomNPCs **display title** (`[Faction] Guard` /
-`[Faction] Raider`, shown under the plain nameplate name) — hostility is
-parsed from it, so guards fight raiders and vice versa (allies excepted).
-Nothing else should retitle soldiers.
+Soldier identity is the CustomNPCs **display title** — guards: `[Faction]`,
+raiders: `[Faction] LeaderName` (their spawner) — shown under the plain
+nameplate name. Hostility is parsed from it, so guards fight raiders and
+vice versa (allies excepted). Nothing else should retitle soldiers.
 
 ## Troubleshooting
 

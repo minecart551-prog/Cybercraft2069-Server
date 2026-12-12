@@ -128,33 +128,50 @@ LIB.npcSet = function (npc, st) {
 };
 
 // =====================================================================
-// Titles — "[Faction] Guard" / "[Faction] Raider" live in the CustomNPCs
-// DISPLAY TITLE (shown under the nameplate name), not in the NPC name.
-// The title is the soldier's permanent identity; NPC-vs-NPC hostility
-// parses it. Legacy soldiers named "[Faction] Role" still parse via the
-// name fallback in identityOf and get their name cleaned on next init.
+// Titles — guard: "[Faction]"; raider: "[Faction] LeaderName" (the
+// spawner). They live in the CustomNPCs DISPLAY TITLE (shown under the
+// nameplate name), not in the NPC name. The title is the soldier's
+// permanent identity; NPC-vs-NPC hostility parses it. Legacy titles
+// ("[Faction] Guard" / "[Faction] Raider") still parse.
 // =====================================================================
-LIB.titleOf = function (faction, role) {
-	return "[" + faction + "] " + (role === "raider" ? "Raider" : "Guard");
+LIB.titleOf = function (faction, role, leaderName) {
+	if (role === "raider") {
+		return "[" + faction + "] " + (leaderName ? String(leaderName) : "Raider");
+	}
+	return "[" + faction + "]";
 };
 
 LIB.parseTitle = function (name) {
 	if (name === null || name === undefined) return null;
-	var m = String(name).match(/^\[([^\]]+)\]\s*(Guard|Raider)$/);
-	if (!m) return null;
-	return { faction: m[1], role: m[2] === "Guard" ? "guard" : "raider" };
+	var s = String(name);
+	var m = s.match(/^\[([^\]]+)\]\s+Guard$/);        // legacy guard ("[Faction] Guard")
+	if (m) return { faction: m[1], role: "guard" };
+	m = s.match(/^\[([^\]]+)\]$/);                     // guard: "[Faction]"
+	if (m) return { faction: m[1], role: "guard" };
+	m = s.match(/^\[([^\]]+)\]\s+(.+)$/);              // raider: "[Faction] LeaderName"
+	if (m) return { faction: m[1], role: "raider" };
+	return null;
 };
 
 // Sets the display title; also strips the legacy "[Faction] Role" name
 // (soldiers deployed before titles lived in the title slot) back to the
 // plain template/clone name. Fresh clones already have a plain name.
-LIB.setTitle = function (npc, faction, role, plainName) {
-	try { npc.getDisplay().setTitle(LIB.titleOf(faction, role)); } catch (e) {}
+LIB.setTitle = function (npc, faction, role, plainName, leaderName) {
+	try { npc.getDisplay().setTitle(LIB.titleOf(faction, role, leaderName)); } catch (e) {}
 	try {
 		if (LIB.parseTitle(npc.getName())) {
 			npc.setName(plainName || (role === "raider" ? "Raider" : "Guard"));
 		}
 	} catch (e2) {}
+};
+
+// Optional custom skin by URL (set from the deploy/configure screens).
+LIB.applySkin = function (npc, url) {
+	if (!url) return;
+	try {
+		var d = npc.getDisplay();
+		if (d && d.setSkinUrl) d.setSkinUrl(String(url));
+	} catch (e) {}
 };
 
 // soldier identity of any entity: display title first, name as legacy
@@ -715,11 +732,26 @@ LIB.equip = function (npc, st, world, cfg) {
 
 	var takenCount = 0;
 
-	// --- gun (first gun in pool) ---
+	// --- gun (prefer one with compatible ammo in pool, else first gun) ---
 	var gunEntry = null, p;
+	var firstGunEntry = null;
+	var TGI0 = LIB.tryJava("noppes.npcs.util.TaczGearsInterop");
 	for (p = 0; p < pool.length; p++) {
-		if (!pool[p].used && LIB.isGun(pool[p].s)) { gunEntry = pool[p]; break; }
+		if (pool[p].used || !LIB.isGun(pool[p].s)) continue;
+		if (!firstGunEntry) firstGunEntry = pool[p];
+		var gmc0 = null;
+		try { gmc0 = pool[p].s.getMCItemStack(); } catch (e0a) {}
+		var hasAmmo0 = false;
+		for (var q0 = 0; q0 < pool.length; q0++) {
+			var ae0 = pool[q0];
+			if (ae0.used || LIB.isGun(ae0.s)) continue;
+			try {
+				if (!TGI0 || (gmc0 && TGI0.isAmmoOfGun(gmc0, ae0.s.getMCItemStack()))) { hasAmmo0 = true; break; }
+			} catch (e0b) {}
+		}
+		if (hasAmmo0) { gunEntry = pool[p]; break; }
 	}
+	if (!gunEntry) gunEntry = firstGunEntry;
 	var gunStack = null;
 	if (gunEntry) {
 		gunStack = gunEntry.s.copy();
@@ -1031,7 +1063,13 @@ LIB.soldierInit = function (event, role, healthCfgKey, aggroCfgKey) {
 	if (!st.postHome) st.postHome = { x: npc.getX(), y: npc.getY(), z: npc.getZ() };
 	if (st.scanOffset === undefined) st.scanOffset = Math.floor(Math.random() * 20);
 
-	LIB.setTitle(npc, st.faction, role, role === "raider" ? cfg.raiderCloneName : cfg.guardCloneName);
+	var ldrName = null;
+	try {
+		var ldrRef = LIB.leaderRefOf(st);
+		if (ldrRef && ldrRef.name) ldrName = ldrRef.name;
+	} catch (e3x) {}
+	LIB.setTitle(npc, st.faction, role, role === "raider" ? cfg.raiderCloneName : cfg.guardCloneName, ldrName);
+	LIB.applySkin(npc, st.skinUrl);
 	try { npc.getStats().setRespawnType(3); } catch (e3) {}      // 3 = never respawn
 	// Script drives all movement (follow/leash): the template AI's
 	// return-home would fight navigateTo orders between our scans.

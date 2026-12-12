@@ -48,7 +48,7 @@ RC.DB = {
 	SCROLL_GUN: 65, SCROLL_HEAD: 66, SCROLL_CHEST: 67, SCROLL_LEGS: 68, SCROLL_BOOTS: 69,
 	DEPLOY: 90, BACK: 91
 };
-RC.DF = { AMOUNT: 80, AMMO_AMT: 81 };
+RC.DF = { AMOUNT: 80, AMMO_AMT: 81, SKIN: 82 };
 
 function rcPrimaryWorld(api) {
 	try {
@@ -96,7 +96,8 @@ RC.spawnSoldier = function (world, st, spot, applyFn) {
 	// state BEFORE reset(): reset() runs the template init synchronously,
 	// and init reads faction/role from storeddata.
 	LIB.npcSet(clone, st);
-	LIB.setTitle(clone, st.faction, st.role, name);
+	var ldr0 = st.leader || st.commander || null;
+	LIB.setTitle(clone, st.faction, st.role, name, ldr0 && ldr0.name ? ldr0.name : null);
 	// optional gear loadout applied BEFORE reset(): the template init then
 	// sees a loaded gun and leaves the custom loadout alone.
 	if (applyFn) {
@@ -141,6 +142,7 @@ RC.deployGuards = function (api, world, faction, anchor, batch, raidPoint, comma
 		var st = {
 			faction: faction, role: "guard", mode: "defend",
 			raidPoint: raidPoint || null,
+			skinUrl: gCfgSaved ? (gCfgSaved.skinUrl || null) : null,
 			postHome: { x: spots[i].x, y: spots[i].y, z: spots[i].z },
 			commander: commander || null,
 			wealthPerBlock: cfg.raidWealthPerBlock,
@@ -439,22 +441,46 @@ RC.allocateLoadout = function (pool, sel, state) {
 		var TGI = LIB.tryJava("noppes.npcs.util.TaczGearsInterop");
 		var p, gunEntry = null, gunStack = null;
 
+		// Gun choice with fallbacks: configured gun first, then any gun;
+		// among candidates prefer one whose compatible ammo meets the
+		// configured need (rounds mode) or has at least one stack
+		// (legacy mode), then any gun with some ammo, then the first gun.
+		var ordered = [];
+		var q2;
 		if (sel.gun) {
-			for (p = 0; p < pool.length; p++) {
-				if (!pool[p].used && pool[p].left > 0 && LIB.isGun(pool[p].s) && LIB.gunId(pool[p].s) === sel.gun) {
-					gunEntry = pool[p];
-					break;
-				}
-			}
-		} else {
-			// Any gun: first gun in the pool
-			for (p = 0; p < pool.length; p++) {
-				if (!pool[p].used && pool[p].left > 0 && LIB.isGun(pool[p].s)) {
-					gunEntry = pool[p];
-					break;
-				}
+			for (q2 = 0; q2 < pool.length; q2++) {
+				if (!pool[q2].used && pool[q2].left > 0 && LIB.isGun(pool[q2].s) && LIB.gunId(pool[q2].s) === sel.gun) ordered.push(pool[q2]);
 			}
 		}
+		for (q2 = 0; q2 < pool.length; q2++) {
+			if (!pool[q2].used && pool[q2].left > 0 && LIB.isGun(pool[q2].s) && (!sel.gun || LIB.gunId(pool[q2].s) !== sel.gun)) ordered.push(pool[q2]);
+		}
+		var compatAmmo = function (cand) {
+			var rounds = 0, stacks = 0;
+			var gmc = null;
+			try { gmc = cand.s.getMCItemStack(); } catch (e1a) {}
+			for (var q3 = 0; q3 < pool.length; q3++) {
+				var ae2 = pool[q3];
+				if (ae2.used || ae2.left <= 0 || LIB.isGun(ae2.s)) continue;
+				if (sel.ammo && RC.ammoKeyOf(ae2.s) !== sel.ammo) continue;
+				var okA = false;
+				try { okA = !TGI || !!(gmc && TGI.isAmmoOfGun(gmc, ae2.s.getMCItemStack())); } catch (e1b) { okA = false; }
+				if (!okA) continue;
+				rounds += ae2.left;
+				stacks++;
+			}
+			return { rounds: rounds, stacks: stacks };
+		};
+		var roundsModePre = !!(sel.ammoRounds && sel.ammoRounds > 0);
+		var pickPartial = null;
+		for (q2 = 0; q2 < ordered.length; q2++) {
+			var ca = compatAmmo(ordered[q2]);
+			var meets = roundsModePre ? (ca.rounds >= sel.ammoRounds) : (ca.stacks >= 1);
+			var some = roundsModePre ? (ca.rounds > 0) : (ca.stacks > 0);
+			if (meets) { gunEntry = ordered[q2]; break; }
+			if (some && !pickPartial) pickPartial = ordered[q2];
+		}
+		if (!gunEntry) gunEntry = pickPartial || (ordered.length ? ordered[0] : null);
 		if (gunEntry) {
 			gunStack = RC.takeWholeFromPool(gunEntry);
 			if (gunStack) {
@@ -507,15 +533,23 @@ RC.allocateLoadout = function (pool, sel, state) {
 		for (var a = 0; a < 4; a++) {
 			var want = (sel.armor && sel.armor[slotKeys[a]] !== undefined) ? sel.armor[slotKeys[a]] : "any";
 			if (want === null) continue;
-			for (p = 0; p < pool.length; p++) {
+			var placedPiece = false;
+			for (p = 0; p < pool.length && !placedPiece; p++) {
 				var ce = pool[p];
 				if (ce.used || ce.left <= 0) continue;
-				if ((want === "any" || String(ce.s.getName()) === want) && LIB.armorSlotOf(ce.s) === slotKeys[a]) {
-					var piece = RC.takeWholeFromPool(ce);
-					if (piece) {
-						try { inv.setArmor(a, piece); } catch (e7) {}
-					}
-					break;
+				if (LIB.armorSlotOf(ce.s) !== slotKeys[a]) continue;
+				if (want !== "any" && String(ce.s.getName()) !== want) continue;
+				var piece = RC.takeWholeFromPool(ce);
+				if (piece) { try { inv.setArmor(a, piece); } catch (e7) {} placedPiece = true; }
+			}
+			if (!placedPiece && want !== "any") {
+				// configured piece unavailable → any piece for this slot
+				for (p = 0; p < pool.length && !placedPiece; p++) {
+					var ce2 = pool[p];
+					if (ce2.used || ce2.left <= 0) continue;
+					if (LIB.armorSlotOf(ce2.s) !== slotKeys[a]) continue;
+					var piece2 = RC.takeWholeFromPool(ce2);
+					if (piece2) { try { inv.setArmor(a, piece2); } catch (e7b) {} placedPiece = true; }
 				}
 			}
 		}
@@ -552,6 +586,7 @@ RC.deployRaidersCustom = function (api, world, faction, anchor, commander, sel) 
 		var st = {
 			faction: faction, role: "raider", mode: "follow",
 			commander: commander, leader: commander, group: group, follow: true,
+			skinUrl: sel.skinUrl || null,
 			postHome: { x: spot.x, y: spot.y, z: spot.z },
 			wealthPerBlock: cfg.raidWealthPerBlock,
 			spawnedAt: Date.now()
@@ -818,7 +853,7 @@ RC.deployState = function (player, faction) {
 	if (!s || s.faction !== faction || !s.rowLists) {
 		s = {
 			faction: faction,
-			gun: null, ammoRounds: "", amount: "",
+			gun: null, ammoRounds: "", amount: "", skin: "",
 			armor: { head: "any", chest: "any", legs: "any", feet: "any" },
 			rowLists: { gun: [], head: [], chest: [], legs: [], feet: [] }
 		};
@@ -830,6 +865,7 @@ RC.deployState = function (player, faction) {
 RC.captureDeployFields = function (gui, sel) {
 	try { sel.amount = RC.fieldText(gui, RC.DF.AMOUNT); } catch (e) {}
 	try { sel.ammoRounds = RC.fieldText(gui, RC.DF.AMMO_AMT); } catch (e2) {}
+	try { sel.skin = RC.fieldText(gui, RC.DF.SKIN); } catch (e3) {}
 };
 
 RC.deploySummary = function (sel) {
@@ -956,13 +992,17 @@ RC.showDeploy = function (player, faction) {
 	var ammoField = gui.addTextField(RC.DF.AMMO_AMT, 408, 132, 120, 18);
 	try { ammoField.setText(sel.ammoRounds || ""); } catch (e5) {}
 
-	gui.addButton(RC.DB.DEPLOY, "§a§lDeploy Raiders", 288, 162, 240, 22);
-	gui.addButton(RC.DB.BACK, "§eBack", 288, 190, 240, 22);
+	gui.addLabel(47, "§fSkin URL (blank = template skin):", 288, 156, 240, 14);
+	var skinField = gui.addTextField(RC.DF.SKIN, 288, 172, 240, 18);
+	try { skinField.setText(sel.skin || ""); } catch (e6) {}
 
-	gui.addLabel(43, "§7Click an entry in each list", 288, 222, 240, 14);
-	gui.addLabel(44, "§7to choose it (▶ = selected).", 288, 238, 240, 14);
-	gui.addLabel(45, "§7Ammo auto-matches the gun.", 288, 254, 240, 14);
-	gui.addLabel(46, "§7Blank ammo rounds = auto stacks.", 288, 270, 240, 14);
+	gui.addButton(RC.DB.DEPLOY, "§a§lDeploy Raiders", 288, 198, 240, 22);
+	gui.addButton(RC.DB.BACK, "§eBack", 288, 226, 240, 22);
+
+	gui.addLabel(43, "§7Click an entry in each list", 288, 256, 240, 14);
+	gui.addLabel(44, "§7to choose it (▶ = selected).", 288, 272, 240, 14);
+	gui.addLabel(45, "§7Ammo auto-matches the gun.", 288, 288, 240, 14);
+	gui.addLabel(46, "§7Blank ammo rounds = auto stacks.", 288, 304, 240, 14);
 
 	player.showCustomGui(gui);
 };
@@ -979,7 +1019,7 @@ RC.guardCfgState = function (player, faction) {
 	if (!s || s.faction !== faction || !s.rowLists) {
 		s = {
 			faction: faction,
-			gun: null, ammoRounds: "",
+			gun: null, ammoRounds: "", skin: "",
 			armor: { head: "any", chest: "any", legs: "any", feet: "any" },
 			rowLists: { gun: [], head: [], chest: [], legs: [], feet: [] }
 		};
@@ -989,6 +1029,7 @@ RC.guardCfgState = function (player, faction) {
 			if (saved) {
 				s.gun = saved.gun || null;
 				if (saved.ammoRounds) s.ammoRounds = String(saved.ammoRounds);
+				if (saved.skinUrl) s.skin = String(saved.skinUrl);
 				if (saved.armor) {
 					var ks = ["head", "chest", "legs", "feet"];
 					for (var i = 0; i < ks.length; i++) {
@@ -1004,6 +1045,7 @@ RC.guardCfgState = function (player, faction) {
 
 RC.captureGuardFields = function (gui, sel) {
 	try { sel.ammoRounds = RC.fieldText(gui, RC.DF.AMMO_AMT); } catch (e) {}
+	try { sel.skin = RC.fieldText(gui, RC.DF.SKIN); } catch (e2) {}
 };
 
 RC.showGuardCfg = function (player, faction) {
@@ -1041,13 +1083,17 @@ RC.showGuardCfg = function (player, faction) {
 	var ammoField = gui.addTextField(RC.DF.AMMO_AMT, 288, 132, 240, 18);
 	try { ammoField.setText(sel.ammoRounds || ""); } catch (e5) {}
 
-	gui.addButton(RC.GB.SAVE, "§a§lSave Loadout", 288, 162, 240, 22);
-	gui.addButton(RC.GB.BACK, "§eBack", 288, 190, 240, 22);
+	gui.addLabel(47, "§fSkin URL (blank = template skin):", 288, 156, 240, 14);
+	var skinField = gui.addTextField(RC.DF.SKIN, 288, 172, 240, 18);
+	try { skinField.setText(sel.skin || ""); } catch (e6) {}
 
-	gui.addLabel(43, "§7Click an entry in each list", 288, 222, 240, 14);
-	gui.addLabel(44, "§7to choose it (▶ = selected).", 288, 238, 240, 14);
-	gui.addLabel(45, "§7Ammo auto-matches the gun.", 288, 254, 240, 14);
-	gui.addLabel(46, "§7Blank ammo rounds = auto stacks.", 288, 270, 240, 14);
+	gui.addButton(RC.GB.SAVE, "§a§lSave Loadout", 288, 198, 240, 22);
+	gui.addButton(RC.GB.BACK, "§eBack", 288, 226, 240, 22);
+
+	gui.addLabel(43, "§7Click an entry in each list", 288, 256, 240, 14);
+	gui.addLabel(44, "§7to choose it (▶ = selected).", 288, 272, 240, 14);
+	gui.addLabel(45, "§7Ammo auto-matches the gun.", 288, 288, 240, 14);
+	gui.addLabel(46, "§7Blank ammo rounds = auto stacks.", 288, 304, 240, 14);
 
 	player.showCustomGui(gui);
 };
@@ -1159,6 +1205,7 @@ function customGuiButton(event) {
 					ammo: null,   // ammo always auto-matches the gun
 					ammoRounds: rounds,
 					amount: amount,
+					skinUrl: (sel.skin && String(sel.skin).trim()) ? String(sel.skin).trim() : null,
 					armor: pickArmor
 				};
 				var resD = RC.deployRaidersCustom(api, world, faction, anchor, commander, deploySel);
@@ -1202,7 +1249,8 @@ function customGuiButton(event) {
 				stG.loadouts[faction].guardCfg = {
 					gun: gsel.gun || null,
 					armor: { head: gsel.armor.head, chest: gsel.armor.chest, legs: gsel.armor.legs, feet: gsel.armor.feet },
-					ammoRounds: roundsG
+					ammoRounds: roundsG,
+					skinUrl: (gsel.skin && String(gsel.skin).trim()) ? String(gsel.skin).trim() : null
 				};
 				LIB.saveState(world, stG);
 				player.message("§aGuard loadout saved — applies to auto-spawned guards.");
