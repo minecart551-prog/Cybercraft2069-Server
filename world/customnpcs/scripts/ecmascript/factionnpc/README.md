@@ -68,20 +68,23 @@ attached file contents re-read, `init` re-runs.
   (TACZ guns, matching ammo, armor — real items, durability kept). Run
   `/commandcontrol` → *Armory Rooms…* → stand at two opposite corners,
   *Use my position* for A and B, *Register Room*. The whole box must be
-  inside your claim (checked again on every equip/return).
+  inside your claim (checked again on every equip/return). Corner
+  coordinates are remembered per player, so you can close the GUI, walk
+  to the other corner, and reopen without retyping.
 - **Deploy raiders:** stand in your own claim → *Deploy Raiders…* opens the
   custom deploy GUI:
   - **Raiders** field = how many to spawn (capped by free max-raider slots).
-  - Category tabs (**Gun / Helmet / Chest / Legs / Boots / Ammo**) switch a
-    scrollable list (the cybersystem-style `addScroll` widget) of what's
-    actually in your armory rooms, with counts. Click an entry to choose it
-    (▶ marks the selection). TACZ gun/ammo names are resolved server-side
-    from their TACZ index lang keys (e.g. "AK-47"), not raw item keys.
-  - Gun: a specific gun id, or *Any* (faction preferred gun, else pool).
+  - All lists are on the one screen (**Gun**, **Helmet**, **Chest**, **Legs**,
+    **Boots** — cybersystem-style `addScroll` widgets) showing what's actually
+    in your armory rooms, with counts. Click an entry in each list to choose
+    it (▶ marks the selection; picks are read from the widgets at Deploy).
+    TACZ gun names are resolved server-side from their TACZ index lang keys
+    (e.g. "AK-47"), not raw item keys.
+  - Gun: a specific gun id, or *Any* (first gun in the pool).
   - Armor: *Any* (pool piece per slot, the default), a specific piece, or *None*.
-  - Ammo: only ammo compatible with the chosen gun is listed. **Ammo rounds
-    each** = total rounds per raider split from armory stacks; blank = up
-    to 3 whole matching stacks (legacy).
+  - Ammo is **auto-matched to the gun** (no ammo list). **Ammo rounds each**
+    = total rounds per raider split from armory stacks; blank = up to 3
+    whole matching stacks (legacy).
   - If the selected gun has fewer copies than requested, only that many
     raiders deploy. Gear is taken from the chests at deploy; stacks are
     split for ammo (leftovers stay in the chest).
@@ -105,8 +108,19 @@ attached file contents re-read, `init` re-runs.
   themselves** (up to `guardsPerAlarm`, capped at `maxGuards` alive, with a
   cooldown). They also fight enemy raiders. They stand down (gear returns,
   then despawn) when no enemy is near and no raid happened recently.
+  *Configure Guard* (main screen) saves a per-faction guard loadout — same
+  listpicking as raider deploy — applied to every alarm-spawned guard.
 - **Death:** gear drops where the soldier died — pick it up and restock the
   armory by hand. Kills free the roster slot immediately (roster = live scan).
+  **Exception:** if an *enemy soldier* lands the kill, the victim's gear
+  transfers **directly into the killer faction's armory pool** (no ground
+  drop; anything that doesn't fit drops at the corpse). Player/mob kills
+  drop normally; soldiers never loot players.
+- **Recall Raiders = march home:** raiders set to recall follow their leader
+  back and only despawn (gear returned to the armory) once they enter your
+  faction's claim — they stop stealing but still fight en route. Already
+  being home = despawn on the next scan. (Raid *timeout* and guard recall
+  remain instant.)
 - GUI actions need **OWNER/LEADER/COMMANDER** rank; anyone in the faction
   can view counts.
 

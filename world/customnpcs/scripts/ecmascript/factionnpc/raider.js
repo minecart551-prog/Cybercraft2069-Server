@@ -6,7 +6,11 @@
  *   init  — title "[Faction] Raider", never-respawn, health/aggro from
  *           config, gear from the armory pool (same path as guards).
  *   tick  — ~1 Hz scan (throttled via LIB.scanDue):
- *             * timeout / recall mode → gear returns, despawn
+ *             * raid timeout → instant recall (gear returns, despawn)
+ *             * recall button → MARCH HOME: follows its leader back and
+ *               only despawns (gear returns) once inside own-faction
+ *               claim; fights en route, stops stealing, follow toggle
+ *               overridden
  *             * follow the group leader (the spawner) inside follow
  *               range (light per-tick follow between scans); if the
  *               leader is gone, the NEAREST commander-rank faction
@@ -24,7 +28,9 @@
  *               which also logs the raid event (guards alarm-deploy) and
  *               notifies the defender. Stops when the defender is broke.
  *   target — retaliation is ON, but own-faction/allied targets cancelled.
- *   died  — gear DROPS on the ground (never auto-returned).
+ *   died  — gear DROPS on the ground (never auto-returned) — unless an
+ *           enemy soldier landed the kill: then the loot transfers
+ *           straight into the killer faction's armory pool instead.
  */
 
 var FNP_ANIM_NONE = 0;
@@ -117,7 +123,7 @@ function fnpcFollowSpeed(d) {
 // re-issued frequently or the path goes stale/AI wanders off. Skipped
 // while in combat or while raiding (scan pass owns raid positioning).
 function fnpcLightFollow(npc, world, st) {
-	if (st.follow === false) return;
+	if (st.follow === false && st.mode !== "recall") return;
 	try {
 		if (st.mode === "raid" && st.target) return;
 		var tgt = null;
@@ -142,9 +148,16 @@ function tick(event) {
 
 	var now = Date.now();
 
-	// lifetime / explicit recall
-	if (st.mode === "recall") { LIB.recall(npc, st, world, cfg); return; }
+	// lifetime timeout: instant despawn wherever it is (unchanged)
 	if (st.spawnedAt && now - st.spawnedAt > cfg.raidTimeoutSeconds * 1000) {
+		LIB.recall(npc, st, world, cfg);
+		return;
+	}
+
+	// recall button: march home — despawn only once inside own claim.
+	// Falls through to combat + follow below (raid block requires
+	// mode "raid", so stealing stops immediately).
+	if (st.mode === "recall" && LIB.atBase(npc, st)) {
 		LIB.recall(npc, st, world, cfg);
 		return;
 	}
@@ -229,8 +242,9 @@ function tick(event) {
 	}
 
 	// --- follow leader/fallback (scan pass: catch-up teleport if stranded) ---
+	// recall march overrides the follow toggle so they always head home
 	fnpcAnim(npc, FNP_ANIM_NONE);
-	if (commander && st.follow !== false) {
+	if (commander && (st.follow !== false || st.mode === "recall")) {
 		var d = LIB.distEnt(npc, commander);
 		if (d > 80) {
 			// stranded far behind (chunk/path failure): snap to commander
@@ -247,6 +261,9 @@ function tick(event) {
 }
 
 function died(event) {
-	// gear drops on the ground (never auto-returned on death)
+	// Enemy-soldier kill → loot transfers straight to their armory pool.
+	// Anything else (player/mob kill) → gear drops on the ground.
+	var st = LIB.npcGet(event.npc);
+	if (st && LIB.trySoldierLootTransfer(event, event.npc, st)) return;
 	LIB.appendWornToDrops(event, event.npc);
 }

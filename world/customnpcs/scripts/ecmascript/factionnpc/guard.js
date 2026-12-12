@@ -12,8 +12,9 @@
  *           Acquires targets (shared lib path), leashes to postHome, and
  *           runs the stand-down check (plan 3.5): no hostile in range +
  *           no recent raid event → staggered recall (gear returns first).
- *   died  — gear DROPS on the ground: worn/held items are appended to
- *           event.droppedItems (engine only drops the drops-map there).
+ *   died  — gear DROPS on the ground (worn/held items appended to
+ *           event.droppedItems) — unless an enemy soldier landed the
+ *           kill: then loot transfers straight to their armory pool.
  */
 
 function init(event) {
@@ -94,6 +95,9 @@ function tick(event) {
 }
 
 function died(event) {
-	// gear drops on the ground (never auto-returned on death)
+	// Enemy-soldier kill → loot transfers straight to their armory pool.
+	// Anything else (player/mob kill) → gear drops on the ground.
+	var st = LIB.npcGet(event.npc);
+	if (st && LIB.trySoldierLootTransfer(event, event.npc, st)) return;
 	LIB.appendWornToDrops(event, event.npc);
 }

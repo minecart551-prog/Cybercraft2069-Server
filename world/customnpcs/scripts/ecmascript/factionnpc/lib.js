@@ -715,22 +715,10 @@ LIB.equip = function (npc, st, world, cfg) {
 
 	var takenCount = 0;
 
-	// --- gun (prefer loadout's preferredGunId when present) ---
-	var pref = null;
-	try {
-		var lo = state.loadouts && state.loadouts[st.faction];
-		if (lo && lo.preferredGunId) pref = String(lo.preferredGunId);
-	} catch (e4) {}
+	// --- gun (first gun in pool) ---
 	var gunEntry = null, p;
-	if (pref) {
-		for (p = 0; p < pool.length; p++) {
-			if (!pool[p].used && LIB.isGun(pool[p].s) && LIB.gunId(pool[p].s) === pref) { gunEntry = pool[p]; break; }
-		}
-	}
-	if (!gunEntry) {
-		for (p = 0; p < pool.length; p++) {
-			if (!pool[p].used && LIB.isGun(pool[p].s)) { gunEntry = pool[p]; break; }
-		}
+	for (p = 0; p < pool.length; p++) {
+		if (!pool[p].used && LIB.isGun(pool[p].s)) { gunEntry = pool[p]; break; }
 	}
 	var gunStack = null;
 	if (gunEntry) {
@@ -907,6 +895,119 @@ LIB.appendWornToDrops = function (event, npc) {
 	} catch (e) {
 		try { log("[lib] appendWornToDrops failed: " + e); } catch (e2) {}
 	}
+};
+
+// =====================================================================
+// SOLDIER-KILL LOOT — when an enemy soldier kills this soldier, the
+// victim's gear transfers DIRECTLY into the killer faction's armory pool
+// (no ground drop). Player/mob kills keep the normal ground drop, and
+// soldiers never take anything from players. Items that don't fit in
+// the killer faction's armory drop at the corpse as usual.
+// =====================================================================
+LIB.killerOf = function (event) {
+	var src = null;
+	try { src = event.source; } catch (e) {}
+	if (!src) return null;
+	try { if (LIB.identityOf(src)) return src; } catch (e2) {}
+	try { if (src.typeOf && src.typeOf(1)) return src; } catch (e3) {}
+	// projectile source → owning shooter (TACZ bullets etc.)
+	try {
+		var mc = src.getMCEntity && src.getMCEntity();
+		if (mc && mc.getOwner) {
+			var ow = mc.getOwner();
+			if (ow) {
+				try { return LIB.api().getIEntity(ow); } catch (e4) {}
+			}
+		}
+	} catch (e5) {}
+	return src;
+};
+
+// inserts stack copies into the first empty slots of any still-valid
+// room chests of `faction`; placed stacks are spliced out of `items`
+// (leftovers remain in the array). Returns placed count.
+LIB.insertIntoArmory = function (world, faction, items) {
+	var placed = 0;
+	var state = LIB.state(world);
+	var rooms = (state.armories && state.armories[faction]) || [];
+	for (var r = 0; r < rooms.length && items.length > 0; r++) {
+		try {
+			var rworld = LIB.worldForRoom(world, rooms[r]);
+			if (!rworld) continue;
+			if (!LIB.boxInClaim(rworld, rooms[r], faction)) continue;
+			var chests = LIB.scanChests(rworld, rooms[r]);
+			for (var it = 0; it < items.length; it++) {
+				var spot = null;
+				for (var ci = 0; ci < chests.length && !spot; ci++) {
+					var cont = chests[ci].cont;
+					for (var i = 0; i < cont.getSize(); i++) {
+						try {
+							var s2 = cont.getSlot(i);
+							if (!s2 || s2.isEmpty()) { spot = { c: cont, i: i }; break; }
+						} catch (e) {}
+					}
+				}
+				if (spot) {
+					try {
+						spot.c.setSlot(spot.i, items[it].copy());
+						items.splice(it, 1);
+						it--;
+						placed++;
+					} catch (e2) {}
+				}
+			}
+		} catch (e3) {}
+	}
+	return placed;
+};
+
+// died-hook helper: returns true when the kill was by an enemy soldier
+// and the loot was handled here (transferred, leftovers left in
+// event.droppedItems). Returns false for player/mob/same-faction kills
+// (normal ground drop via appendWornToDrops).
+LIB.trySoldierLootTransfer = function (event, npc, st) {
+	try {
+		if (!event || !npc || !st) return false;
+		var killer = LIB.killerOf(event);
+		if (!killer) return false;
+		var kid = LIB.identityOf(killer);
+		if (!kid) return false;
+		if (!LIB.hostileFaction(kid.faction, st.faction)) return false;
+
+		var world = npc.getWorld();
+		var items = [];
+		var take = function (it) { try { if (it && !it.isEmpty()) items.push(it.copy()); } catch (e) {} };
+		var inv = npc.getInventory();
+		take(inv.getRightHand());
+		take(inv.getLeftHand());
+		take(inv.getProjectile());
+		for (var s = 0; s <= 3; s++) take(inv.getArmor(s));
+		var drops = event.droppedItems || [];
+		for (var d = 0; d < drops.length; d++) {
+			try { if (drops[d] && !drops[d].isEmpty()) items.push(drops[d].copy()); } catch (e2) {}
+		}
+
+		var placed = LIB.insertIntoArmory(world, kid.faction, items);
+		// whatever remains unplaced drops at the corpse via droppedItems
+		try {
+			event.droppedItems = Java.to(items, "noppes.npcs.api.item.IItemStack[]");
+		} catch (e3) {
+			for (var m = 0; m < items.length; m++) {
+				try { npc.dropItem(items[m]); } catch (e4) {}
+			}
+			try { event.droppedItems = Java.to([], "noppes.npcs.api.item.IItemStack[]"); } catch (e5) {}
+		}
+		try { log("[lib] " + npc.getName() + " looted by " + killer.getName() + " (" + placed + " to " + kid.faction + " armory, " + items.length + " dropped)"); } catch (e6) {}
+		return true;
+	} catch (e7) { return false; }
+};
+
+// true when the NPC stands in a chunk claimed by its own faction
+LIB.atBase = function (npc, st) {
+	try {
+		return String(LIB.claimAt(npc.getWorld(), npc.getBlockX(), npc.getBlockY(), npc.getBlockZ()))
+			=== String(st.faction);
+	} catch (e) { return false; }
 };
 
 // =====================================================================
