@@ -825,6 +825,9 @@ RC.showArmory = function (player, faction) {
 
 	// auto-trim rooms that lost claim chunks (persisted), then list them
 	var rooms = LIB.trimFactionRooms(world, faction, state);
+	// opening the armory screen counts as accessing the armory: run the
+	// gun/armor auto-repair pass so its effects are visible right away
+	try { LIB.autoRepairArmory(world, faction, state); } catch (eRep) {}
 
 	var gui = api.createCustomGui(RC.GUI_ID_ARMORY, 440, 300, false, player);
 	gui.addLabel(1, "§6§lARMORY ROOMS — " + faction, 12, 36, 400, 16);

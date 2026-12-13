@@ -1012,15 +1012,49 @@ LIB.isArmorStack = function (stack) {
 
 // the anvil's own predicate: is matStack a valid repair material for
 // armorStack? (vanilla ArmorItem checks its material; modded armors
-// that override isValidRepairItem work too; chainmail matches nothing)
+// that override isValidRepairItem work too; chainmail matches nothing).
+// Raw MC method names may not resolve from scripts on every runtime,
+// so fall back to the vanilla name-based material map when the MC
+// call is unavailable.
+LIB.armorRepairMaterialFor = function (stack) {
+	try {
+		var nm = String(stack.getName()).toLowerCase();
+		var idx = nm.indexOf(":");
+		var path = idx >= 0 ? nm.substring(idx + 1) : nm;
+		if (path === "elytra") return "minecraft:phantom_membrane";
+		if (path === "turtle_helmet") return "minecraft:turtle_scute";
+		var prefixes = [
+			["leather_", "minecraft:leather"],
+			["golden_", "minecraft:gold_ingot"],
+			["iron_", "minecraft:iron_ingot"],
+			["diamond_", "minecraft:diamond"],
+			["netherite_", "minecraft:netherite_ingot"],
+			["chainmail_", null]
+		];
+		var pieces = ["helmet", "chestplate", "leggings", "boots"];
+		for (var pi = 0; pi < prefixes.length; pi++) {
+			for (var qi = 0; qi < pieces.length; qi++) {
+				if (path === prefixes[pi][0] + pieces[qi]) return prefixes[pi][1];
+			}
+		}
+		return null;
+	} catch (e) { return null; }
+};
+
 LIB.isRepairMaterialFor = function (armorStack, matStack) {
 	try {
 		var aMc = armorStack.getMCItemStack && armorStack.getMCItemStack();
 		var mMc = matStack.getMCItemStack && matStack.getMCItemStack();
-		if (!aMc || !mMc) return false;
-		var item = aMc.getItem && aMc.getItem();
-		return !!(item && item.isValidRepairItem && item.isValidRepairItem(aMc, mMc));
-	} catch (e) { return false; }
+		if (aMc && mMc) {
+			var item = aMc.getItem && aMc.getItem();
+			if (item && item.isValidRepairItem && item.isValidRepairItem(aMc, mMc)) return true;
+		}
+	} catch (e) {}
+	try {
+		var want = LIB.armorRepairMaterialFor(armorStack);
+		if (!want) return false;
+		return String(matStack.getName()).toLowerCase() === want;
+	} catch (e2) { return false; }
 };
 
 // repairs every damaged gun in the faction's valid armory chests using
