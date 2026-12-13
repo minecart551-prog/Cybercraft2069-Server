@@ -932,6 +932,11 @@ LIB.withRoomChunks = function (world, room, fn) {
 //   kitDmg += round(maxDmg * spent / pointsLeft); kit removed at >= max
 // Datapack points mirror world/datapacks/taczd/data/gundurability/
 // repairs/repair_kit_*.json (edit both places if values change).
+// Damaged ARMOR in the same chests is repaired anvil-style from the
+// same chests' materials: each material the armor's own
+// isValidRepairItem accepts restores floor(maxDamage/4) (last one
+// partial), consumed one at a time until full or materials run out.
+// Runs only on armory access (equip / pool scan / return / loot insert).
 // =====================================================================
 LIB.REPAIR_KIT_POINTS = {
 	"gundurability:repair_kit_1": 10,
@@ -990,16 +995,47 @@ LIB.spendKitOnGun = function (gunEntry, kitEntry) {
 	} catch (e) { return 0; }
 };
 
+// armor detection: MC ArmorItem type when resolvable, name-based
+// armorSlotOf as fallback (also catches elytra-likes). Repair
+// eligibility itself is decided per material by isValidRepairItem.
+LIB.isArmorStack = function (stack) {
+	try {
+		var mc = stack.getMCItemStack && stack.getMCItemStack();
+		var item = mc && mc.getItem && mc.getItem();
+		if (item) {
+			var ArmorItem = LIB.tryJava("net.minecraft.world.item.ArmorItem");
+			if (ArmorItem && item instanceof ArmorItem) return true;
+		}
+	} catch (e) {}
+	try { return LIB.armorSlotOf(stack) !== null; } catch (e2) { return false; }
+};
+
+// the anvil's own predicate: is matStack a valid repair material for
+// armorStack? (vanilla ArmorItem checks its material; modded armors
+// that override isValidRepairItem work too; chainmail matches nothing)
+LIB.isRepairMaterialFor = function (armorStack, matStack) {
+	try {
+		var aMc = armorStack.getMCItemStack && armorStack.getMCItemStack();
+		var mMc = matStack.getMCItemStack && matStack.getMCItemStack();
+		if (!aMc || !mMc) return false;
+		var item = aMc.getItem && aMc.getItem();
+		return !!(item && item.isValidRepairItem && item.isValidRepairItem(aMc, mMc));
+	} catch (e) { return false; }
+};
+
 // repairs every damaged gun in the faction's valid armory chests using
-// repair kits found in the same chests (smallest kits first). Returns
-// total durability points restored.
+// repair kits found in the same chests (smallest kits first), then every
+// damaged armor piece using valid repair materials from the same chests
+// (anvil maths: each material restores floor(maxDamage/4), last one
+// partial; partial repairs allowed). Returns total durability points
+// restored (guns + armor).
 LIB.autoRepairArmory = function (world, faction, state) {
 	var spentTotal = 0;
 	try {
 		if (!state) state = LIB.state(world);
 		var rooms = LIB.trimFactionRooms(world, faction, state);
 		if (!rooms || rooms.length === 0) return 0;
-		var guns = [], kits = [];
+		var guns = [], kits = [], armors = [], mats = [];
 		for (var r = 0; r < rooms.length; r++) {
 			try {
 				var rworld = LIB.worldForRoom(world, rooms[r]);
@@ -1018,28 +1054,67 @@ LIB.autoRepairArmory = function (world, faction, state) {
 								if (LIB.kitPointsLeft(s) > 0) {
 									kits.push({ c: cont, i: i, s: s, total: LIB.REPAIR_KIT_POINTS[String(s.getName())] });
 								}
+							} else if (LIB.isArmorStack(s)) {
+								var aMax = Number(s.getMaxDamage());
+								var aDmg = Number(s.getDamage());
+								if (aMax >= 4 && aDmg > 0) armors.push({ c: cont, i: i, s: s, max: aMax });
+							} else {
+								var cnt = 1;
+								try { cnt = Number(s.getStackSize()); } catch (eCnt) {}
+								if (!(cnt > 0)) cnt = 1;
+								mats.push({ c: cont, i: i, s: s, left: cnt });
 							}
 						} catch (e2) {}
 					}
 				}
 			} catch (e3) {}
 		}
-		if (guns.length === 0 || kits.length === 0) return 0;
-		kits.sort(function (a, b) { return a.total - b.total; });
-		for (var gi = 0; gi < guns.length; gi++) {
-			var guard = 0;
-			while (LIB.gunMissingDurability(guns[gi].s) > 0 && guard++ < 64) {
-				var kit = null;
-				for (var ki = 0; ki < kits.length; ki++) {
-					if (!kits[ki].dead && LIB.kitPointsLeft(kits[ki].s) > 0) { kit = kits[ki]; break; }
+
+		// --- guns from repair kits (smallest kits first) ---
+		if (guns.length > 0 && kits.length > 0) {
+			kits.sort(function (a, b) { return a.total - b.total; });
+			for (var gi = 0; gi < guns.length; gi++) {
+				var guard = 0;
+				while (LIB.gunMissingDurability(guns[gi].s) > 0 && guard++ < 64) {
+					var kit = null;
+					for (var ki = 0; ki < kits.length; ki++) {
+						if (!kits[ki].dead && LIB.kitPointsLeft(kits[ki].s) > 0) { kit = kits[ki]; break; }
+					}
+					if (!kit) break;
+					var spent = LIB.spendKitOnGun(guns[gi], kit);
+					if (spent <= 0) { kit.dead = true; continue; }
+					spentTotal += spent;
+					try { guns[gi].c.setSlot(guns[gi].i, guns[gi].s); } catch (e4) {}
+					if (kit.dead) { try { kit.c.setSlot(kit.i, null); } catch (e5) {} }
+					else { try { kit.c.setSlot(kit.i, kit.s); } catch (e6) {} }
 				}
-				if (!kit) break;
-				var spent = LIB.spendKitOnGun(guns[gi], kit);
-				if (spent <= 0) { kit.dead = true; continue; }
-				spentTotal += spent;
-				try { guns[gi].c.setSlot(guns[gi].i, guns[gi].s); } catch (e4) {}
-				if (kit.dead) { try { kit.c.setSlot(kit.i, null); } catch (e5) {} }
-				else { try { kit.c.setSlot(kit.i, kit.s); } catch (e6) {} }
+			}
+		}
+
+		// --- armor from valid repair materials (anvil maths) ---
+		if (armors.length > 0 && mats.length > 0) {
+			for (var ai = 0; ai < armors.length; ai++) {
+				var armor = armors[ai];
+				var aguard = 0;
+				while (Number(armor.s.getDamage()) > 0 && aguard++ < 64) {
+					var chunk = Math.min(Number(armor.s.getDamage()), Math.floor(armor.max / 4));
+					if (chunk <= 0) break;
+					var mat = null;
+					for (var mi = 0; mi < mats.length; mi++) {
+						if (mats[mi].left > 0 && LIB.isRepairMaterialFor(armor.s, mats[mi].s)) { mat = mats[mi]; break; }
+					}
+					if (!mat) break;
+					mat.left--;
+					armor.s.setDamage(Number(armor.s.getDamage()) - chunk);
+					spentTotal += chunk;
+					try { armor.c.setSlot(armor.i, armor.s); } catch (e7) {}
+					if (mat.left <= 0) {
+						try { mat.c.setSlot(mat.i, null); } catch (e8) {}
+					} else {
+						try { mat.s.setStackSize(mat.left); } catch (e9) {}
+						try { mat.c.setSlot(mat.i, mat.s); } catch (e10) {}
+					}
+				}
 			}
 		}
 		return spentTotal;
