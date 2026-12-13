@@ -920,6 +920,132 @@ LIB.withRoomChunks = function (world, room, fn) {
 	}
 };
 
+// =====================================================================
+// AUTO-REPAIR — damaged TACZ guns stored in armory chests are repaired
+// using gundurability repair kits stored in the same chests, mirroring
+// the mod's Repair GUI maths exactly:
+//   pointsLeft(kit) = round(datapackPoints * (maxDmg - kitDmg) / maxDmg)
+//   spent = min(gun missing durability, pointsLeft)
+//   gun NBT Durability += spent (MaxDurability tag is the cap; guns
+//     without that tag are skipped — the mod derives it from its own
+//     gun-modifier datapack, which scripts cannot)
+//   kitDmg += round(maxDmg * spent / pointsLeft); kit removed at >= max
+// Datapack points mirror world/datapacks/taczd/data/gundurability/
+// repairs/repair_kit_*.json (edit both places if values change).
+// =====================================================================
+LIB.REPAIR_KIT_POINTS = {
+	"gundurability:repair_kit_1": 10,
+	"gundurability:repair_kit_2": 50,
+	"gundurability:repair_kit_3": 100,
+	"gundurability:repair_kit_4": 1000,
+	"gundurability:repair_kit_5": 150,
+	"gundurability:repair_kit_6": 200
+};
+
+LIB.kitPointsLeft = function (stack) {
+	try {
+		var total = LIB.REPAIR_KIT_POINTS[String(stack.getName())];
+		if (!total) return 0;
+		var mx = Number(stack.getMaxDamage());
+		if (!(mx > 0)) mx = 64;
+		var dmg = Number(stack.getDamage());
+		if (!(dmg >= 0)) dmg = 0;
+		if (dmg > mx) dmg = mx;
+		return Math.round(total * (mx - dmg) / mx);
+	} catch (e) { return 0; }
+};
+
+LIB.gunMissingDurability = function (stack) {
+	try {
+		var nbt = stack.getNbt();
+		if (!nbt) return 0;
+		var max = Number(nbt.getInteger("MaxDurability"));
+		if (!(max > 0)) return 0;
+		var cur = Number(nbt.getInteger("Durability"));
+		return max > cur ? (max - cur) : 0;
+	} catch (e) { return 0; }
+};
+
+// one spend step: kitEntry {s} repaired onto gunEntry {s}; sets
+// kitEntry.dead/newDamage for the caller to remove/write back the kit.
+// Returns points spent (0 = nothing spent).
+LIB.spendKitOnGun = function (gunEntry, kitEntry) {
+	try {
+		var gun = gunEntry.s, kit = kitEntry.s;
+		var pts = LIB.kitPointsLeft(kit);
+		if (pts <= 0) return 0;
+		var missing = LIB.gunMissingDurability(gun);
+		if (missing <= 0) return 0;
+		var spent = Math.min(missing, pts);
+		var nbt = gun.getNbt();
+		nbt.setInteger("Durability", Number(nbt.getInteger("Durability")) + spent);
+		var mx = Number(kit.getMaxDamage());
+		if (!(mx > 0)) mx = 64;
+		var nd = Math.round(mx * (spent / pts)) + Number(kit.getDamage());
+		kitEntry.newDamage = nd;
+		kitEntry.maxDamage = mx;
+		if (nd >= mx) kitEntry.dead = true;
+		else kit.setDamage(nd);
+		return spent;
+	} catch (e) { return 0; }
+};
+
+// repairs every damaged gun in the faction's valid armory chests using
+// repair kits found in the same chests (smallest kits first). Returns
+// total durability points restored.
+LIB.autoRepairArmory = function (world, faction, state) {
+	var spentTotal = 0;
+	try {
+		if (!state) state = LIB.state(world);
+		var rooms = LIB.trimFactionRooms(world, faction, state);
+		if (!rooms || rooms.length === 0) return 0;
+		var guns = [], kits = [];
+		for (var r = 0; r < rooms.length; r++) {
+			try {
+				var rworld = LIB.worldForRoom(world, rooms[r]);
+				if (!rworld) continue;
+				if (!LIB.boxInClaim(rworld, rooms[r], faction)) continue;
+				var chests = LIB.scanChests(rworld, rooms[r]);
+				for (var ci = 0; ci < chests.length; ci++) {
+					var cont = chests[ci].cont;
+					for (var i = 0; i < cont.getSize(); i++) {
+						try {
+							var s = cont.getSlot(i);
+							if (!s || s.isEmpty()) continue;
+							if (LIB.isGun(s)) {
+								if (LIB.gunMissingDurability(s) > 0) guns.push({ c: cont, i: i, s: s });
+							} else if (LIB.REPAIR_KIT_POINTS[String(s.getName())]) {
+								if (LIB.kitPointsLeft(s) > 0) {
+									kits.push({ c: cont, i: i, s: s, total: LIB.REPAIR_KIT_POINTS[String(s.getName())] });
+								}
+							}
+						} catch (e2) {}
+					}
+				}
+			} catch (e3) {}
+		}
+		if (guns.length === 0 || kits.length === 0) return 0;
+		kits.sort(function (a, b) { return a.total - b.total; });
+		for (var gi = 0; gi < guns.length; gi++) {
+			var guard = 0;
+			while (LIB.gunMissingDurability(guns[gi].s) > 0 && guard++ < 64) {
+				var kit = null;
+				for (var ki = 0; ki < kits.length; ki++) {
+					if (!kits[ki].dead && LIB.kitPointsLeft(kits[ki].s) > 0) { kit = kits[ki]; break; }
+				}
+				if (!kit) break;
+				var spent = LIB.spendKitOnGun(guns[gi], kit);
+				if (spent <= 0) { kit.dead = true; continue; }
+				spentTotal += spent;
+				try { guns[gi].c.setSlot(guns[gi].i, guns[gi].s); } catch (e4) {}
+				if (kit.dead) { try { kit.c.setSlot(kit.i, null); } catch (e5) {} }
+				else { try { kit.c.setSlot(kit.i, kit.s); } catch (e6) {} }
+			}
+		}
+		return spentTotal;
+	} catch (e) { return 0; }
+};
+
 // all chests inside the box (chunks force-loaded for the scan only)
 LIB.scanChests = function (world, room) {
 	var self = LIB;
@@ -1013,6 +1139,9 @@ LIB.equip = function (npc, st, world, cfg) {
 	// rooms partly outside the claim (lost chunks) are auto-trimmed first
 	var rooms = LIB.trimFactionRooms(world, st.faction, state);
 	if (rooms.length === 0) return "no-room";
+
+	// repair damaged stored guns with any repair kits in the chests
+	try { LIB.autoRepairArmory(world, st.faction, state); } catch (eRep) {}
 
 	// pool = every item in every VALID room's chests
 	var pool = [];
@@ -1170,6 +1299,8 @@ LIB.returnGear = function (npc, st, world) {
 		try { npc.dropItem(items[L]); } catch (e5) {}
 	}
 
+	// returned guns may be worn — repair them (and other stored guns) now
+	try { LIB.autoRepairArmory(world, st.faction, state); } catch (eRep) {}
 	LIB.clearGear(npc);
 	return placed;
 };
@@ -1291,6 +1422,8 @@ LIB.insertIntoArmory = function (world, faction, items) {
 			}
 		} catch (e3) {}
 	}
+	// looted guns may be worn — repair stored guns with available kits
+	try { LIB.autoRepairArmory(world, faction, state); } catch (eRep) {}
 	return placed;
 };
 

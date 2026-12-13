@@ -228,6 +228,8 @@ RC.scanPool = function (world, faction) {
 	var state = LIB.state(world);
 	// rooms partly outside the claim (lost chunks) are auto-trimmed first
 	var rooms = LIB.trimFactionRooms(world, faction, state);
+	// repair damaged stored guns using repair kits in the chests
+	try { LIB.autoRepairArmory(world, faction, state); } catch (eRep) {}
 	for (var r = 0; r < rooms.length; r++) {
 		try {
 			var rworld = LIB.worldForRoom(world, rooms[r]);
@@ -364,6 +366,9 @@ RC.aggregatePool = function (pool) {
 			var gid = LIB.gunId(s);
 			var g = guns[gid] || (guns[gid] = { key: gid, label: RC.taczIndexName("Gun", gid), stacks: 0, rep: s });
 			g.stacks++;
+		} else if (LIB.REPAIR_KIT_POINTS[String(s.getName())]) {
+			// repair kits stay in the chests for armory auto-repair —
+			// never list/issue them as ammo or gear
 		} else {
 			var slot = LIB.armorSlotOf(s);
 			if (slot && armor.hasOwnProperty(slot)) {
