@@ -6,7 +6,8 @@
 var RANGE = 30;                 // Range to check for nearby NPCs
 var SPAWN_MIN_RADIUS = 1;       // Minimum spawn distance from block
 var SPAWN_MAX_RADIUS = 1;       // Maximum spawn distance from block
-var EMPTY_CHANCE = 0.1;        // 25% chance the chest is empty on server restart
+var EMPTY_CHANCE = 0.1;        // 10% chance a new batch rolls empty instead of spawning
+var RESPAWN_DELAY_MS = 30 * 60 * 1000;  // Min time between batches (checked in init)
 var Grid_GUI   = 100;
 
 
@@ -47,40 +48,125 @@ function getBlockKey(block) {
     return "gangloot_" + block.getX() + "_" + block.getY() + "_" + block.getZ();
 }
 
-// ===== Set block model =====
+// ===== Set block model + run the 30-minute spawn check on load =====
 function init(e) {
     e.block.setModel("yuushya:safe");
+    var block = e.block;
+    var world = block.getWorld();
+    runSpawnCheck(block, world, world.getTempdata(), getBlockKey(block));
 }
 
-// ===== Tick - initialize gang + loot on first run or after restart =====
+// ===== Tick fallback - only runs the spawn check if init() never fired this session =====
 function tick(event) {
     var block = event.block;
     var world = block.getWorld();
     var tempData = world.getTempdata();
     var blockKey = getBlockKey(block);
 
-    // If chest hasn't been initialized yet this server session, set it up
-    if (!tempData.has(blockKey + "_init")) {
-        initializeChest(block, world, tempData, blockKey);
+    if (!tempData.has(blockKey + "_checked")) {
+        runSpawnCheck(block, world, tempData, blockKey);
     }
 }
 
-// ===== Initialize chest: roll for empty or pick gang + spawn =====
-function initializeChest(block, world, tempData, blockKey) {
-    // Mark as initialized so this only runs once per server session
-    tempData.put(blockKey + "_init", "true");
+// ===== Block stored data helpers (per-block, like player_shop.js) =====
+// All state lives in this block's own getStoreddata(), so it survives restarts:
+//   "LastSpawn"  - ms timestamp of the last due check that spawned/rolled/waited
+//   "GangName" / "GangTab" / "GangCount" - gang of the current batch ("" = none)
+//   "GangOpened" - "true" once a player has opened the current batch's chest
+function getLastSpawn(block) {
+    try {
+        var v = block.getStoreddata().get("LastSpawn");
+        if (v === null || v === undefined) return 0;
+        var n = parseInt(String(v));
+        return isNaN(n) ? 0 : n;
+    } catch (e) { return 0; }
+}
 
-    // Always clean up any leftover NPCs from previous sessions before doing anything
-    despawnAllGangNpcs(block, world);
+function setLastSpawn(block, ms) {
+    try { block.getStoreddata().put("LastSpawn", String(ms)); } catch (e) {}
+}
 
-    // Roll the dice: chance to be empty
+function getStoredGangName(block) {
+    try {
+        var v = block.getStoreddata().get("GangName");
+        if (v === null || v === undefined) return "";
+        return String(v);
+    } catch (e) { return ""; }
+}
+
+function getStoredGangNumber(block, key, fallback) {
+    try {
+        var v = block.getStoreddata().get(key);
+        if (v === null || v === undefined) return fallback;
+        var n = parseInt(String(v));
+        return isNaN(n) ? fallback : n;
+    } catch (e) { return fallback; }
+}
+
+function setStoredGang(block, gang) {
+    try {
+        var sd = block.getStoreddata();
+        sd.put("GangName", gang.name);
+        sd.put("GangTab", String(gang.tab));
+        sd.put("GangCount", String(gang.count));
+    } catch (e) {}
+}
+
+function clearStoredGang(block) {
+    try { block.getStoreddata().put("GangName", ""); } catch (e) {}
+}
+
+function getGangOpened(block) {
+    try { return String(block.getStoreddata().get("GangOpened")) === "true"; } catch (e) { return false; }
+}
+
+function setGangOpened(block, opened) {
+    try { block.getStoreddata().put("GangOpened", opened ? "true" : ""); } catch (e) {}
+}
+
+// ===== 30-minute spawn check (run from init(), tick() is only a fallback) =====
+function runSpawnCheck(block, world, tempData, blockKey) {
+    // Mark this session as checked so tick()'s fallback doesn't re-run it
+    tempData.put(blockKey + "_checked", "true");
+
+    var now = java.lang.System.currentTimeMillis();
+    var lastSpawn = getLastSpawn(block);
+
+    // Not due yet: less than 30 minutes since the last batch - keep it as-is
+    if (lastSpawn > 0 && now - lastSpawn < RESPAWN_DELAY_MS) {
+        restoreChestState(block, world, tempData, blockKey);
+        return;
+    }
+
+    // Due: record now as the last spawn time in every outcome (spawned /
+    // rolled empty / gang still alive), so the next check is 30 minutes away
+    setLastSpawn(block, now);
+
+    // Gang members are still around: don't spawn a new batch, wait another 30 min
+    if (countNearbyGangNpcs(block, world) > 0) {
+        restoreChestState(block, world, tempData, blockKey);
+        return;
+    }
+
+    // No gang members around: spawn a fresh batch
+    spawnNewBatch(block, world, tempData, blockKey);
+}
+
+// ===== Spawn a new batch: full loot reset, then roll empty / pick gang + spawn =====
+function spawnNewBatch(block, world, tempData, blockKey) {
+    // Full reset of the previous batch's chest state
+    clearChestState(tempData, blockKey);
+    setGangOpened(block, false);
+    clearStoredGang(block);
+
+    // Roll the dice: chance to be empty (last-spawn time already saved by caller)
     if (Math.random() < EMPTY_CHANCE) {
-        // Chest is empty this session
         return;
     }
 
     // Not empty — pick a random gang and proceed normally
     var gang = availableGangs[Math.floor(Math.random() * availableGangs.length)];
+    setStoredGang(block, gang);
 
     // Store gang info in tempdata (only what's needed: tab, name, count)
     var gangInfo = { tab: gang.tab, name: gang.name, count: gang.count };
@@ -101,19 +187,71 @@ function initializeChest(block, world, tempData, blockKey) {
     generateLoot(gang.loot, tempData, blockKey);
 }
 
-// ===== Despawn any leftover NPCs matching any gang name within range =====
-function despawnAllGangNpcs(block, world) {
+// ===== Restore tempdata chest state for the current batch (after a restart) =====
+// Loot itself stays in tempdata, so if this session has none yet and the chest
+// was never opened, roll this gang's loot again; an already-opened chest
+// stays opened so its loot can't be duplicated across restarts.
+function restoreChestState(block, world, tempData, blockKey) {
+    var gangName = getStoredGangName(block);
+    if (!gangName) return;
+
+    if (!tempData.has(blockKey + "_gang")) {
+        var gangInfo = {
+            tab: getStoredGangNumber(block, "GangTab", 1),
+            name: gangName,
+            count: getStoredGangNumber(block, "GangCount", 0)
+        };
+        tempData.put(blockKey + "_gang", JSON.stringify(gangInfo));
+    }
+
+    if (getGangOpened(block)) {
+        tempData.put(blockKey + "_opened", "true");
+        return;
+    }
+
+    var gang = findGangByName(gangName);
+    if (gang && !hasAnyTempLoot(tempData, blockKey)) {
+        generateLoot(gang.loot, tempData, blockKey);
+    }
+}
+
+function findGangByName(name) {
+    for (var g = 0; g < availableGangs.length; g++) {
+        if (availableGangs[g].name === name) return availableGangs[g];
+    }
+    return null;
+}
+
+function hasAnyTempLoot(tempData, blockKey) {
+    for (var i = 0; i < rows * cols; i++) {
+        if (tempData.has(blockKey + "_slot_" + i)) return true;
+    }
+    return false;
+}
+
+function clearChestState(tempData, blockKey) {
+    for (var i = 0; i < rows * cols; i++) {
+        tempData.remove(blockKey + "_slot_" + i);
+    }
+    tempData.remove(blockKey + "_opened");
+    tempData.remove(blockKey + "_lock");
+    tempData.remove(blockKey + "_gang");
+}
+
+// ===== Count nearby NPCs matching any of this spawner's gang names =====
+function countNearbyGangNpcs(block, world) {
     var npcs = world.getNearbyEntities(block.getPos(), RANGE, 2);
+    var count = 0;
     for (var j = 0; j < npcs.length; j++) {
-        var npc = npcs[j];
         // Check if this NPC's name matches any gang name
         for (var g = 0; g < availableGangs.length; g++) {
-            if (npc.getName() === availableGangs[g].name) {
-                npc.despawn();
+            if (npcs[j].getName() === availableGangs[g].name) {
+                count++;
                 break;
             }
         }
     }
+    return count;
 }
 
 // ===== Generate loot: each item in the pool rolls its own % chance independently =====
@@ -210,6 +348,7 @@ function interact(e) {
 
         // First time opening — mark it so NPC check is skipped on future opens
         tempData.put(blockKey + "_opened", "true");
+        setGangOpened(b, true);
     }
 
     // --- ACQUIRE LOCK: record that this player now has the chest open ---
