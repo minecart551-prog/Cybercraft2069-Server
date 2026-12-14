@@ -106,13 +106,46 @@ RC.spawnSoldier = function (world, st, spot, applyFn) {
 	return clone;
 };
 
-RC.deployGuards = function (api, world, faction, anchor, batch, raidPoint, commander) {
+RC.deployGuards = function (api, world, faction, anchor, batch, raidPoint, commander, attackerFaction) {
 	var cfg = LIB.config(world);
 	var alive = LIB.countSoldiers(api, faction, "guard");
 	var slots = cfg.maxGuards - alive;
 	if (slots <= 0) return { spawned: 0, spots: 0, capped: true };
 	var n = Math.min(slots, batch);
-	var spots = LIB.placeSoldierSpawns(world, faction, anchor.x, anchor.y, anchor.z, n, cfg, cfg.guardSpawnDistance);
+	// Flyer guards are pre-rolled here so they can spawn midair near the
+	// raid point's altitude at the usual spawn distance (own claims),
+	// while ground guards keep reachable-surface placement. st.flyer is
+	// preset on every guard so soldierInit never re-rolls ground guards.
+	var flyFlags = [], nFly = 0;
+	for (var fi = 0; fi < n; fi++) {
+		var isFly = LIB.rollFlyer(cfg);
+		flyFlags.push(isFly);
+		if (isFly) nFly++;
+	}
+	var spots = [];
+	try {
+		var gSpots = LIB.placeSoldierSpawns(world, faction, anchor.x, anchor.y, anchor.z, n - nFly, cfg, cfg.guardSpawnDistance);
+		for (var gi2 = 0; gi2 < gSpots.length; gi2++) {
+			spots.push({ x: gSpots[gi2].x, y: gSpots[gi2].y, z: gSpots[gi2].z, flyer: false });
+		}
+	} catch (eSpot) {}
+	if (nFly > 0) {
+		var aSpots = [];
+		try { aSpots = LIB.placeFlyerSpawns(world, faction, anchor.x, anchor.y, anchor.z, nFly, cfg, cfg.guardSpawnDistance); } catch (eSpot2) {}
+		for (var ai2 = 0; ai2 < aSpots.length; ai2++) {
+			spots.push({ x: aSpots[ai2].x, y: aSpots[ai2].y, z: aSpots[ai2].z, flyer: true });
+		}
+		var missingFly = nFly - aSpots.length;
+		if (missingFly > 0) {
+			// no air spots available → fill with ground spawns (flyer flag stays false)
+			try {
+				var fSpots = LIB.placeSoldierSpawns(world, faction, anchor.x, anchor.y, anchor.z, missingFly, cfg, cfg.guardSpawnDistance);
+				for (var fi2 = 0; fi2 < fSpots.length; fi2++) {
+					spots.push({ x: fSpots[fi2].x, y: fSpots[fi2].y, z: fSpots[fi2].z, flyer: false });
+				}
+			} catch (eSpot3) {}
+		}
+	}
 	// configured guard loadout (Configure Guard screen), if saved:
 	// allocate exactly like a custom raider deploy, from one shared pool.
 	var gState = LIB.state(world);
@@ -136,6 +169,8 @@ RC.deployGuards = function (api, world, faction, anchor, batch, raidPoint, comma
 	for (var i = 0; i < spots.length; i++) {
 		var st = {
 			faction: faction, role: "guard", mode: "defend",
+			flyer: !!spots[i].flyer,
+			raidFaction: attackerFaction ? String(attackerFaction) : null,
 			raidPoint: raidPoint || null,
 			skinUrl: gCfgSaved ? (gCfgSaved.skinUrl || null) : null,
 			postHome: { x: spots[i].x, y: spots[i].y, z: spots[i].z },
@@ -620,7 +655,18 @@ RC.onRaidEvent = function (api, ev) {
 	if (Date.now() - last < cfg.guardDeployCooldownSeconds * 1000) return;
 
 	var raidPoint = { x: Number(ev.x), y: Number(ev.y), z: Number(ev.z), dim: String(ev.dimension) };
-	var res = RC.deployGuards(api, world, defender, raidPoint, cfg.guardsPerAlarm, raidPoint, null);
+	// lock guards onto the raiding FACTION when the event carries one
+	// (factionless player breaks record the player NAME instead — those
+	// stay legacy any-hostile so the guards still engage the breaker)
+	var atkFaction = null;
+	try {
+		var F0 = LIB.tryJava("io.icker.factions.api.persistents.Faction");
+		if (F0 && attacker) {
+			var fo = F0.getByName(attacker);
+			if (fo) atkFaction = attacker;
+		}
+	} catch (e0) {}
+	var res = RC.deployGuards(api, world, defender, raidPoint, cfg.guardsPerAlarm, raidPoint, null, atkFaction);
 	var spawned = res ? res.spawned : 0;
 	if (spawned > 0) {
 		state.cooldown[defender] = Date.now();

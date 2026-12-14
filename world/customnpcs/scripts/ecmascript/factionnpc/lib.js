@@ -513,11 +513,14 @@ LIB.countSoldiers = function (api, faction, role) {
 // =====================================================================
 // Combat — ONE shared acquire path for guards AND raiders (symmetric):
 // hostile players (relation) + enemy soldiers (title) in range.
-// =====================================================================
-LIB.acquireTargets = function (npc, myFaction, range, soldierRange, playerRange) {
+// onlyFaction (optional): when set, proactive acquisition ONLY targets
+// that faction ("" = nobody — retaliation-only); retaliation targets
+// are still preserved either way (see the else branch below).
+LIB.acquireTargets = function (npc, myFaction, range, soldierRange, playerRange, onlyFaction) {
 	var world = npc.getWorld();
 	if (soldierRange === undefined || soldierRange === null) soldierRange = range;
 	if (playerRange === undefined || playerRange === null) playerRange = range;
+	var restrict = (onlyFaction !== undefined && onlyFaction !== null);
 	var best = null, bestD = range, i, e, d;
 
 	var players = null;
@@ -531,6 +534,7 @@ LIB.acquireTargets = function (npc, myFaction, range, soldierRange, playerRange)
 				if (!e.isAlive()) continue;
 				var pf = LIB.playerFaction(e);
 				if (!LIB.hostileFaction(pf, myFaction)) continue;
+				if (restrict && String(pf) !== String(onlyFaction)) continue;
 				d = LIB.distEnt(npc, e);
 				if (d < bestD) { bestD = d; best = e; }
 			} catch (err) {}
@@ -550,6 +554,7 @@ LIB.acquireTargets = function (npc, myFaction, range, soldierRange, playerRange)
 				var ti = LIB.identityOf(e);
 				if (!ti) continue;                                  // not a soldier → ignore
 				if (!LIB.hostileFaction(ti.faction, myFaction)) continue;
+				if (restrict && String(ti.faction) !== String(onlyFaction)) continue;
 				d = LIB.distEnt(npc, e);
 				if (d < bestD) { bestD = d; best = e; }
 			} catch (err3) {}
@@ -590,8 +595,10 @@ LIB.isFriendlyToUs = function (e, myFaction) {
 };
 
 // true when any hostile player OR enemy soldier is within range
-LIB.hostileNear = function (npc, myFaction, range) {
+// (onlyFaction set: only that faction counts; unset = legacy any-hostile)
+LIB.hostileNear = function (npc, myFaction, range, onlyFaction) {
 	var world = npc.getWorld();
+	var restrict = (onlyFaction !== undefined && onlyFaction !== null);
 	var i, e;
 	var players = null;
 	try { players = world.getNearbyEntities(npc.getPos(), range, 1); } catch (err) {}
@@ -599,7 +606,11 @@ LIB.hostileNear = function (npc, myFaction, range) {
 		for (i = 0; i < players.length; i++) {
 			try {
 				e = players[i];
-				if (e.isAlive() && LIB.hostileFaction(LIB.playerFaction(e), myFaction)) return true;
+				if (!e.isAlive()) continue;
+				var pf2 = LIB.playerFaction(e);
+				if (!LIB.hostileFaction(pf2, myFaction)) continue;
+				if (restrict && String(pf2) !== String(onlyFaction)) continue;
+				return true;
 			} catch (err2) {}
 		}
 	}
@@ -611,7 +622,9 @@ LIB.hostileNear = function (npc, myFaction, range) {
 				e = npcs[i];
 				if (!e.isAlive() || e.getUUID() === npc.getUUID()) continue;
 				var ti = LIB.identityOf(e);
-				if (ti && LIB.hostileFaction(ti.faction, myFaction)) return true;
+				if (!ti || !LIB.hostileFaction(ti.faction, myFaction)) continue;
+				if (restrict && String(ti.faction) !== String(onlyFaction)) continue;
+				return true;
 			} catch (err4) {}
 		}
 	}
@@ -757,6 +770,76 @@ LIB.placeSoldierSpawns = function (world, faction, ax, ay, az, count, cfg, radiu
 		var topY = LIB.surfaceTopBlockY(world, bx, bz, ay);
 		var gy = (topY === null || topY === undefined) ? Math.floor(ay) : topY;
 		out.push({ x: bx + 0.5, y: gy + 2, z: bz + 0.5 });   // +2: see reachable-spawn note above
+	}
+	return out;
+};
+
+// one flyer roll, shared by soldierInit (raiders + any guard without a
+// preset) and deployGuards (guards are pre-rolled for air placement)
+LIB.rollFlyer = function (cfg) {
+	var c = Number(cfg && cfg.flyerChancePercent);
+	if (!(c >= 0)) c = 30;
+	return Math.random() * 100 < c;
+};
+
+// Midair spawns for FLYING guards: random columns in the faction's own
+// loaded claim chunks (near pool within radius, else nearest chunk),
+// far-band distance preference like ground guards, but altitude near
+// the RAID POINT's Y (+2, lifted over terrain/buildings above that at
+// the column) so high-up raids can be reached. No reachability needed.
+LIB.placeFlyerSpawns = function (world, faction, ax, ay, az, count, cfg, radius) {
+	var out = [];
+	if (count <= 0) return out;
+	var Faction = LIB.tryJava("io.icker.factions.api.persistents.Faction");
+	var Claim = LIB.tryJava("io.icker.factions.api.persistents.Claim");
+	if (!Faction || !Claim) return out;
+	var fac = null;
+	try { fac = Faction.getByName(String(faction)); } catch (e) {}
+	if (!fac) return out;
+	var dim = null;
+	try { dim = String(world.getDimension().getId()); } catch (e2) { return out; }
+	var claims = null;
+	try { claims = Claim.getByFaction(fac.getID()); } catch (e3) { return out; }
+	if (!claims || claims.size() === 0) return out;
+
+	var near = [], all = [], i;
+	for (i = 0; i < claims.size(); i++) {
+		var c = claims.get(i);
+		if (String(c.level) !== dim) continue;
+		var cx = c.x * 16 + 8, cz = c.z * 16 + 8;
+		var d = Math.sqrt((cx - ax) * (cx - ax) + (cz - az) * (cz - az));
+		var entry = { c: c, d: d };
+		all.push(entry);
+		if (d <= radius) near.push(entry);
+	}
+	if (all.length === 0) return out;
+	var pool = near;
+	if (pool.length === 0) {
+		all.sort(function (p, q) { return p.d - q.d; });
+		pool = [all[0]];
+	}
+
+	var cands = [], tries = 0, maxTries = Math.max(64, count * 48);
+	var wantCands = Math.max(24, count * 8);
+	while (cands.length < wantCands && tries < maxTries) {
+		tries++;
+		var e5 = pool[Math.floor(Math.random() * pool.length)];
+		var bx2 = e5.c.x * 16 + Math.floor(Math.random() * 16);
+		var bz2 = e5.c.z * 16 + Math.floor(Math.random() * 16);
+		if (!LIB.chunkLoaded(world, bx2, bz2)) continue;   // loaded chunks only
+		var sy = Math.floor(ay) + 2;
+		var topY2 = null;
+		try { topY2 = LIB.surfaceTopBlockY(world, bx2, bz2, ay); } catch (e10) {}
+		if (topY2 !== null && topY2 !== undefined && topY2 + 2 > sy) sy = topY2 + 2;
+		if (sy > 315) sy = 315;
+		var dd2 = Math.sqrt((bx2 + 0.5 - ax) * (bx2 + 0.5 - ax) + (bz2 + 0.5 - az) * (bz2 + 0.5 - az));
+		cands.push({ x: bx2, z: bz2, y: sy, d: dd2 });
+	}
+	if (cands.length === 0) return out;
+	var band = LIB.spawnBand(cands, radius, ay);
+	while (out.length < count) {
+		var pick2 = band[Math.floor(Math.random() * band.length)];
+		out.push({ x: pick2.x + 0.5, y: pick2.y, z: pick2.z + 0.5, flyer: true });
 	}
 	return out;
 };
@@ -1635,12 +1718,9 @@ LIB.soldierInit = function (event, role, healthCfgKey, aggroCfgKey) {
 	if (!st.postHome) st.postHome = { x: npc.getX(), y: npc.getY(), z: npc.getZ() };
 	if (st.scanOffset === undefined) st.scanOffset = Math.floor(Math.random() * 20);
 	// flyer roll: once per soldier at first init, persisted in state so
-	// chunk/script reloads never reshuffle who can fly
-	if (st.flyer === undefined) {
-		var flyChance = Number(cfg.flyerChancePercent);
-		if (!(flyChance >= 0)) flyChance = 30;
-		st.flyer = Math.random() * 100 < flyChance;
-	}
+	// chunk/script reloads never reshuffle who can fly (deployGuards
+	// may preset it for midair placement — then this is skipped)
+	if (st.flyer === undefined) st.flyer = LIB.rollFlyer(cfg);
 
 	var ldrName = null;
 	try {

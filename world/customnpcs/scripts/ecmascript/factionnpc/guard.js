@@ -54,8 +54,12 @@ function tick(event) {
 	}
 
 	// stand-down: no hostile in range AND no recent raid event on my faction
+	// proactive lock: only the faction that raided us (st.raidFaction,
+	// set at alarm deploy); null when unknown (legacy any-hostile).
+	// Retaliation against anyone who shoots us is preserved separately.
+	var onlyF = st.raidFaction ? String(st.raidFaction) : null;
 	var hostile = false, recentRaid = false;
-	try { hostile = LIB.hostileNear(npc, st.faction, cfg.guardStandDownRange); } catch (e) {}
+	try { hostile = LIB.hostileNear(npc, st.faction, cfg.guardStandDownRange, onlyF); } catch (e) {}
 	try { recentRaid = LIB.recentRaidsOn(st.faction, now - cfg.raidQuietMinutes * 60000).length > 0; } catch (e2) {}
 
 	if (!hostile && !recentRaid) {
@@ -72,8 +76,10 @@ function tick(event) {
 		try { npc.getTempdata().remove("standDownAt"); } catch (e5) {}
 	}
 
-	// acquire targets: hostile players + enemy soldiers (shared path)
-	LIB.acquireTargets(npc, st.faction, cfg.guardAggroRange);
+	// acquire targets: only the raiding faction proactively (shared
+	// path); anyone else is fought only via retaliation (already-target
+	// is preserved by acquireTargets' friendly-clear rule)
+	LIB.acquireTargets(npc, st.faction, cfg.guardAggroRange, undefined, undefined, onlyF);
 
 	// leash home when idle and too far from post
 	try {

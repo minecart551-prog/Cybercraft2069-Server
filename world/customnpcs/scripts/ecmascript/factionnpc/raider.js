@@ -191,13 +191,16 @@ function tick(event) {
 		try { npc.getAi().setRetaliateType(3); } catch (e2r) {}
 		try { if (npc.getAttackTarget()) npc.setAttackTarget(null); } catch (e2r2) {}
 	} else {
-		// Attackers acquire everyone at full range. Miners acquire nothing
-		// proactively — both enemy soldiers and hostile players are fought
-		// solely via native retaliation (a target already set by onAttack
-		// when shot is preserved by acquireTargets' friendly-clear rule,
-		// so passing 0/0 just runs that cleanup).
-		if (st.squadRole === "attacker") LIB.acquireTargets(npc, st.faction, cfg.raiderAggroRange);
-		else LIB.acquireTargets(npc, st.faction, cfg.raiderAggroRange, 0, 0);
+		// Attackers proactively acquire ONLY the faction being raided
+		// (mode raid + target faction); when not raiding they acquire
+		// nobody proactively. Miners acquire nothing proactively either.
+		// Both still fight anyone who shoots them: native retaliation
+		// targets are preserved by acquireTargets' friendly-clear rule
+		// (passing ""/0 ranges just runs that cleanup).
+		if (st.squadRole === "attacker") {
+			var onlyR = (st.mode === "raid" && st.target && st.target.faction) ? String(st.target.faction) : "";
+			LIB.acquireTargets(npc, st.faction, cfg.raiderAggroRange, undefined, undefined, onlyR);
+		} else LIB.acquireTargets(npc, st.faction, cfg.raiderAggroRange, 0, 0);
 		var tgt = null;
 		try { tgt = npc.getAttackTarget(); } catch (e2) {}
 		if (tgt && commander) {
