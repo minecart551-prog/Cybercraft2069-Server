@@ -30,6 +30,7 @@ LIB.DEFAULT_CONFIG = {
 	raiderAggroRange: 100,
 	guardLeashRange: 40,
 	soldierFollowRange: 24,
+	flyerChancePercent: 30,        // % of spawned soldiers that can fly (rolled once at spawn, persisted)
 	raidQuietMinutes: 1,             // no-raid window required before guard stand-down
 	guardHardCapMinutes: 3,          // absolute guard lifetime cap (safety net)
 	guardStandDownRange: 40,         // enemy scan radius for stand-down
@@ -1633,6 +1634,13 @@ LIB.soldierInit = function (event, role, healthCfgKey, aggroCfgKey) {
 	if (!st.spawnedAt) st.spawnedAt = Date.now();
 	if (!st.postHome) st.postHome = { x: npc.getX(), y: npc.getY(), z: npc.getZ() };
 	if (st.scanOffset === undefined) st.scanOffset = Math.floor(Math.random() * 20);
+	// flyer roll: once per soldier at first init, persisted in state so
+	// chunk/script reloads never reshuffle who can fly
+	if (st.flyer === undefined) {
+		var flyChance = Number(cfg.flyerChancePercent);
+		if (!(flyChance >= 0)) flyChance = 30;
+		st.flyer = Math.random() * 100 < flyChance;
+	}
 
 	var ldrName = null;
 	try {
@@ -1649,6 +1657,15 @@ LIB.soldierInit = function (event, role, healthCfgKey, aggroCfgKey) {
 	// attacks them. The own-faction exception is enforced script-side
 	// (target() handler + acquireTargets clear) — see lib.isFriendlyToUs.
 	try { npc.getAi().setRetaliateType(0); } catch (e3c) {}
+	// flyers: flying navigation (1) instead of ground (0). Applied on
+	// every init from the persisted roll; the same-value setMeleeRange
+	// kick sets updateAI so tasks/navigation rebuild even when init
+	// fires outside reset() (setNavigationType alone doesn't).
+	try { npc.getAi().setNavigationType(st.flyer ? 1 : 0); } catch (eNav) {}
+	try {
+		var mrNow = npc.getStats().getRanged().getMeleeRange();
+		npc.getStats().getRanged().setMeleeRange(mrNow);
+	} catch (eNav2) {}
 	try { npc.getStats().setMaxHealth(cfg[healthCfgKey]); } catch (e4) {}
 	try { npc.setHealth(cfg[healthCfgKey]); } catch (e5) {}
 	try { npc.getStats().setAggroRange(cfg[aggroCfgKey]); } catch (e6) {}
