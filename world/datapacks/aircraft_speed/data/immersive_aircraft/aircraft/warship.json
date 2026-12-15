@@ -1,11 +1,11 @@
 {
   "properties": {
     "fuel": 0.8,
-    "durability": 3.0,
+    "durability": 6.0,
     "stabilizer": 0.1,
     "yawSpeed": 2.5,
     "engineSpeed": 0.07,
-    "verticalSpeed": 0.025,
+    "verticalSpeed": 0.04,
     "glideFactor": 0.0,
     "driftDrag": 0.01,
     "lift": 0.1,
