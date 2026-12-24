@@ -3,8 +3,8 @@
 
 // Usernames allowed to use the commands (not case-sensitive)
 const ALLOWED_PLAYERSS = [
-    'cccneon',
-'JmuriX'
+    'cccneon','JmuriX','rovertial'
+
 ]
 
 ServerEvents.commandRegistry(event => {
